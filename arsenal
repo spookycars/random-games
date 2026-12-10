@@ -1,13 +1,26 @@
 --[[
-    Behind Player TP  (waits for target ForceField)
-    - Toggle button (draggable)
-    - Player list
-    - Camera follows target torso at all times
-    - Only teleports you behind them once their ForceField is gone
+    Combined Script
+    - Loads the Arsenal script (Felipehub) on startup
+    - Behind Player TP GUI:
+        * Toggle button (draggable)
+        * Player list
+        * Camera follows target torso at all times
+        * Only teleports you behind them once their ForceField is gone
 ]]
 
 if not game:IsLoaded() then game.Loaded:Wait() end
 
+-- ============ Load Arsenal script ============
+task.spawn(function()
+    local ok, err = pcall(function()
+        loadstring(game:HttpGet("https://raw.githubusercontent.com/FELIPEHUB1/Felipehub-scripts/refs/heads/main/Arsenal"))()
+    end)
+    if not ok then
+        warn("[Arsenal] failed to load: " .. tostring(err))
+    end
+end)
+
+-- ============ Behind Player TP ============
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
@@ -183,7 +196,7 @@ local killBtn = Instance.new("TextButton")
 killBtn.Size = UDim2.new(1, -20, 0, 30)
 killBtn.Position = UDim2.new(0, 10, 1, -40)
 killBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 70)
-killBtn.Text = "Unload Script"
+killBtn.Text = "Unload GUI"
 killBtn.TextColor3 = Color3.new(1, 1, 1)
 killBtn.Font = Enum.Font.Gotham
 killBtn.TextSize = 12
@@ -238,7 +251,6 @@ local function getRoot(char)
     return char:FindFirstChild("HumanoidRootPart")
 end
 
--- Returns true if the character still has active spawn protection.
 local function hasForceField(char)
     if not char then return false end
     return char:FindFirstChildOfClass("ForceField") ~= nil
@@ -281,11 +293,9 @@ local function startLoop(player)
         local targetTorso = getTorso(targetChar)
         if not targetRoot or not targetTorso then return end
 
-        -- Camera always follows the target torso (first-person style)
         Camera.CameraType = Enum.CameraType.Scriptable
         Camera.CFrame = targetTorso.CFrame * CFrame.new(0, 0.4, -0.7)
 
-        -- Wait for spawn protection to wear off before teleporting
         if hasForceField(targetChar) then
             statusLabel.Text = "Waiting for ForceField: " .. selectedPlayer.Name
             statusLabel.TextColor3 = Color3.fromRGB(255, 200, 0)
@@ -300,7 +310,6 @@ local function startLoop(player)
         local myRoot = getRoot(myChar)
         if not myRoot then return end
 
-        -- Teleport 4 studs behind target, facing them
         local look = targetTorso.CFrame.LookVector
         local behind = targetRoot.Position - look * 4
         behind = Vector3.new(behind.X, targetRoot.Position.Y, behind.Z)
