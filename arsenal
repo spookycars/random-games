@@ -1,36 +1,23 @@
 --[[
-    Behind Player TP (MM2-style GUI)
-    + loads Felipehub Arsenal at startup (guarded, cannot kill the GUI)
+    Behind Player Follow
+    Click a player in the list to follow them from behind.
 ]]
 
 if not game:IsLoaded() then game.Loaded:Wait() end
-warn("[BPT] start")
+warn("[BPF] start")
 
-local Players           = game:GetService("Players")
-local RunService        = game:GetService("RunService")
-local UserInputService  = game:GetService("UserInputService")
-local CoreGui           = game:GetService("CoreGui")
-local LocalPlayer       = Players.LocalPlayer
-local Camera            = workspace.CurrentCamera
-
--- ================= Arsenal loader (guarded, delayed so it can't clobber our GUI) =================
-task.spawn(function()
-    task.wait(1.5) -- let our GUI build first
-    local ok, err = pcall(function()
-        loadstring(game:HttpGet(
-            "https://raw.githubusercontent.com/FELIPEHUB1/Felipehub-scripts/refs/heads/main/Arsenal"
-        ))()
-    end)
-    if not ok then warn("[Arsenal] failed: " .. tostring(err)) end
-end)
+local Players          = game:GetService("Players")
+local RunService       = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local CoreGui          = game:GetService("CoreGui")
+local LocalPlayer      = Players.LocalPlayer
+local Camera           = workspace.CurrentCamera
 
 -- ================= Safe GUI parent =================
--- Prefer a container that actually renders. protect_gui AFTER parenting.
 local function safeParent(screenGui)
     local parented = false
 
-    -- Try gethui() first (best for CoreGui-level rendering)
-    local gethuiFn = rawget(getfenv and getfenv() or _G, "gethui") or _G.gethui
+    local gethuiFn = _G.gethui
     if type(gethuiFn) == "function" then
         local ok, hui = pcall(gethuiFn)
         if ok and hui then
@@ -39,7 +26,6 @@ local function safeParent(screenGui)
         end
     end
 
-    -- Fallback: PlayerGui
     if not parented then
         local pg = LocalPlayer:FindFirstChildOfClass("PlayerGui")
                    or LocalPlayer:WaitForChild("PlayerGui", 5)
@@ -49,253 +35,22 @@ local function safeParent(screenGui)
         end
     end
 
-    -- Final fallback: CoreGui
     if not parented then
-        local ok = pcall(function() screenGui.Parent = CoreGui end)
-        parented = ok
+        pcall(function() screenGui.Parent = CoreGui end)
     end
 
-    -- Protect after parenting (some executors only protect once parented)
-    local protectFn = rawget(getfenv and getfenv() or _G, "protect_gui") or _G.protect_gui
+    local protectFn = _G.protect_gui
     if parented and type(protectFn) == "function" then
         pcall(protectFn, screenGui)
     end
-
-    return parented
-end
-
--- ================= MM2-style Library =================
-local Library = {}
-Library.__index = Library
-
-function Library.new()
-    local self = setmetatable({}, Library)
-
-    self.ScreenGui = Instance.new("ScreenGui")
-    self.ScreenGui.Name = "BehindPlayerTP"
-    self.ScreenGui.ResetOnSpawn = false
-    self.ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-    self.ScreenGui.DisplayOrder = 9999   -- beat FelipeHub
-    self.ScreenGui.IgnoreGuiInset = true
-    safeParent(self.ScreenGui)
-    warn("[BPT] ScreenGui parent =", tostring(self.ScreenGui.Parent))
-
-    self.Main = Instance.new("Frame")
-    self.Main.Name = "Main"
-    self.Main.Size = UDim2.new(0, 480, 0, 400)
-    self.Main.Position = UDim2.new(0.5, -240, 0.5, -200)
-    self.Main.BackgroundColor3 = Color3.fromRGB(18, 18, 24)
-    self.Main.BorderSizePixel = 0
-    self.Main.Active = true
-    self.Main.Draggable = true
-    self.Main.Visible = true
-    self.Main.Parent = self.ScreenGui
-
-    local corner = Instance.new("UICorner")
-    corner.CornerRadius = UDim.new(0, 10)
-    corner.Parent = self.Main
-
-    local stroke = Instance.new("UIStroke")
-    stroke.Color = Color3.fromRGB(180, 40, 40)
-    stroke.Thickness = 1.5
-    stroke.Parent = self.Main
-
-    -- Title bar
-    local titleBar = Instance.new("Frame")
-    titleBar.Size = UDim2.new(1, 0, 0, 40)
-    titleBar.BackgroundColor3 = Color3.fromRGB(28, 28, 36)
-    titleBar.BorderSizePixel = 0
-    titleBar.Parent = self.Main
-
-    local titleCorner = Instance.new("UICorner")
-    titleCorner.CornerRadius = UDim.new(0, 10)
-    titleCorner.Parent = titleBar
-
-    local titleFix = Instance.new("Frame")
-    titleFix.Size = UDim2.new(1, 0, 0, 15)
-    titleFix.Position = UDim2.new(0, 0, 1, -15)
-    titleFix.BackgroundColor3 = Color3.fromRGB(28, 28, 36)
-    titleFix.BorderSizePixel = 0
-    titleFix.Parent = titleBar
-
-    local title = Instance.new("TextLabel")
-    title.Size = UDim2.new(1, -50, 1, 0)
-    title.Position = UDim2.new(0, 15, 0, 0)
-    title.BackgroundTransparency = 1
-    title.Text = "Behind Player TP"
-    title.TextColor3 = Color3.fromRGB(255, 80, 80)
-    title.Font = Enum.Font.GothamBold
-    title.TextSize = 16
-    title.TextXAlignment = Enum.TextXAlignment.Left
-    title.Parent = titleBar
-
-    local closeBtn = Instance.new("TextButton")
-    closeBtn.Size = UDim2.new(0, 30, 0, 30)
-    closeBtn.Position = UDim2.new(1, -35, 0, 5)
-    closeBtn.BackgroundColor3 = Color3.fromRGB(180, 40, 40)
-    closeBtn.Text = "_"
-    closeBtn.TextColor3 = Color3.new(1, 1, 1)
-    closeBtn.Font = Enum.Font.GothamBold
-    closeBtn.TextSize = 14
-    closeBtn.Parent = titleBar
-
-    local cc = Instance.new("UICorner")
-    cc.CornerRadius = UDim.new(0, 6)
-    cc.Parent = closeBtn
-
-    -- Floating toggle
-    self.ToggleBtn = Instance.new("TextButton")
-    self.ToggleBtn.Size = UDim2.new(0, 140, 0, 44)
-    self.ToggleBtn.Position = UDim2.new(0, 20, 0, 20)
-    self.ToggleBtn.BackgroundColor3 = Color3.fromRGB(180, 40, 40)
-    self.ToggleBtn.Text = "Behind Player"
-    self.ToggleBtn.TextColor3 = Color3.new(1, 1, 1)
-    self.ToggleBtn.Font = Enum.Font.GothamBold
-    self.ToggleBtn.TextSize = 14
-    self.ToggleBtn.Visible = false
-    self.ToggleBtn.Parent = self.ScreenGui
-
-    local tc = Instance.new("UICorner")
-    tc.CornerRadius = UDim.new(0, 6)
-    tc.Parent = self.ToggleBtn
-
-    -- Toggle drag + click
-    local dragStart, startPos, moved = nil, nil, false
-    self.ToggleBtn.MouseButton1Down:Connect(function()
-        dragStart = UserInputService:GetMouseLocation()
-        startPos = self.ToggleBtn.Position
-        moved = false
-    end)
-    UserInputService.InputChanged:Connect(function(input)
-        if dragStart and (input.UserInputType == Enum.UserInputType.MouseMovement
-                        or input.UserInputType == Enum.UserInputType.Touch) then
-            local delta = UserInputService:GetMouseLocation() - dragStart
-            if delta.Magnitude > 5 then moved = true end
-            if moved then
-                self.ToggleBtn.Position = UDim2.new(
-                    startPos.X.Scale, startPos.X.Offset + delta.X,
-                    startPos.Y.Scale, startPos.Y.Offset + delta.Y)
-            end
-        end
-    end)
-    UserInputService.InputEnded:Connect(function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1
-        or input.UserInputType == Enum.UserInputType.Touch then
-            task.delay(0.05, function() dragStart = nil end)
-        end
-    end)
-    self.ToggleBtn.MouseButton1Click:Connect(function()
-        if moved then moved = false; return end
-        self.Main.Visible = true
-        self.ToggleBtn.Visible = false
-    end)
-    closeBtn.MouseButton1Click:Connect(function()
-        self.Main.Visible = false
-        self.ToggleBtn.Visible = true
-    end)
-
-    self.TabContainer = Instance.new("Frame")
-    self.TabContainer.Size = UDim2.new(0, 120, 1, -50)
-    self.TabContainer.Position = UDim2.new(0, 10, 0, 50)
-    self.TabContainer.BackgroundTransparency = 1
-    self.TabContainer.Parent = self.Main
-
-    self.Content = Instance.new("Frame")
-    self.Content.Size = UDim2.new(1, -150, 1, -60)
-    self.Content.Position = UDim2.new(0, 140, 0, 50)
-    self.Content.BackgroundTransparency = 1
-    self.Content.Parent = self.Main
-
-    self.Tabs = {}
-    self.CurrentTab = nil
-    return self
-end
-
-function Library:CreateTab(name)
-    local tabBtn = Instance.new("TextButton")
-    tabBtn.Size = UDim2.new(1, 0, 0, 36)
-    tabBtn.Position = UDim2.new(0, 0, 0, (#self.Tabs) * 42)
-    tabBtn.BackgroundColor3 = Color3.fromRGB(28, 28, 36)
-    tabBtn.Text = name
-    tabBtn.TextColor3 = Color3.fromRGB(200, 200, 200)
-    tabBtn.Font = Enum.Font.Gotham
-    tabBtn.TextSize = 13
-    tabBtn.Parent = self.TabContainer
-
-    local c = Instance.new("UICorner")
-    c.CornerRadius = UDim.new(0, 6)
-    c.Parent = tabBtn
-
-    local page = Instance.new("ScrollingFrame")
-    page.Size = UDim2.new(1, 0, 1, 0)
-    page.BackgroundTransparency = 1
-    page.BorderSizePixel = 0
-    page.ScrollBarThickness = 4
-    page.Visible = false
-    page.Parent = self.Content
-
-    local layout = Instance.new("UIListLayout")
-    layout.Padding = UDim.new(0, 8)
-    layout.Parent = page
-
-    local tab = { Button = tabBtn, Page = page, Name = name }
-    table.insert(self.Tabs, tab)
-    tabBtn.MouseButton1Click:Connect(function() self:SelectTab(tab) end)
-    if #self.Tabs == 1 then self:SelectTab(tab) end
-    return page
-end
-
-function Library:SelectTab(tab)
-    for _, t in ipairs(self.Tabs) do
-        t.Page.Visible = false
-        t.Button.BackgroundColor3 = Color3.fromRGB(28, 28, 36)
-        t.Button.TextColor3 = Color3.fromRGB(200, 200, 200)
-    end
-    tab.Page.Visible = true
-    tab.Button.BackgroundColor3 = Color3.fromRGB(180, 40, 40)
-    tab.Button.TextColor3 = Color3.new(1, 1, 1)
-    self.CurrentTab = tab
-end
-
-function Library:CreateLabel(parent, text)
-    local lbl = Instance.new("TextLabel")
-    lbl.Size = UDim2.new(1, -10, 0, 22)
-    lbl.BackgroundTransparency = 1
-    lbl.Text = text
-    lbl.TextColor3 = Color3.fromRGB(160, 160, 170)
-    lbl.Font = Enum.Font.Gotham
-    lbl.TextSize = 12
-    lbl.TextXAlignment = Enum.TextXAlignment.Left
-    lbl.Parent = parent
-    return lbl
-end
-
-function Library:CreateButton(parent, text, callback, color)
-    local btn = Instance.new("TextButton")
-    btn.Size = UDim2.new(1, -10, 0, 36)
-    btn.BackgroundColor3 = color or Color3.fromRGB(180, 40, 40)
-    btn.Text = text
-    btn.TextColor3 = Color3.new(1, 1, 1)
-    btn.Font = Enum.Font.GothamBold
-    btn.TextSize = 14
-    btn.Parent = parent
-
-    local c = Instance.new("UICorner")
-    c.CornerRadius = UDim.new(0, 6)
-    c.Parent = btn
-
-    btn.MouseButton1Click:Connect(function()
-        if callback then callback() end
-    end)
-    return btn
 end
 
 -- ================= Core logic =================
-local selectedPlayer = nil
-local teleportConnection = nil
-local originalCameraMode = Camera.CameraMode
-local originalCameraType = Camera.CameraType
-local scriptKilled = false
+local selectedPlayer      = nil
+local teleportConnection  = nil
+local originalCameraMode  = Camera.CameraMode
+local originalCameraType  = Camera.CameraType
+local scriptKilled        = false
 
 local function hideLocalCharacter()
     local char = LocalPlayer.Character
@@ -361,6 +116,7 @@ local function startLoop(player, statusLabel)
         if not selectedPlayer or not selectedPlayer.Parent then
             stopLoop(); return
         end
+
         local tChar = selectedPlayer.Character
         if not tChar then return end
         local tRoot  = getRoot(tChar)
@@ -392,57 +148,186 @@ local function startLoop(player, statusLabel)
     end)
 end
 
--- ================= Build UI (pcall-guarded) =================
-warn("[BPT] building UI")
+-- ================= Build GUI =================
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "BehindPlayerFollow"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+ScreenGui.DisplayOrder = 9999
+ScreenGui.IgnoreGuiInset = true
+safeParent(ScreenGui)
+warn("[BPF] ScreenGui parent =", tostring(ScreenGui.Parent))
 
-local okBuild, UI = pcall(Library.new)
-if not okBuild or not UI then
-    warn("[BPT] Library.new failed:", tostring(UI))
-    return
-end
+local Main = Instance.new("Frame")
+Main.Name = "Main"
+Main.Size = UDim2.new(0, 320, 0, 420)
+Main.Position = UDim2.new(0.5, -160, 0.5, -210)
+Main.BackgroundColor3 = Color3.fromRGB(18, 18, 24)
+Main.BorderSizePixel = 0
+Main.Active = true
+Main.Draggable = true
+Main.Parent = ScreenGui
 
-local mainTab
-local okTab, tabResult = pcall(function() return UI:CreateTab("Players") end)
-if not okTab or not tabResult then
-    warn("[BPT] CreateTab failed:", tostring(tabResult))
-    return
-end
-mainTab = tabResult
+local mainCorner = Instance.new("UICorner")
+mainCorner.CornerRadius = UDim.new(0, 10)
+mainCorner.Parent = Main
 
-local statusLabel = UI:CreateLabel(mainTab, "Status: Idle")
+local mainStroke = Instance.new("UIStroke")
+mainStroke.Color = Color3.fromRGB(180, 40, 40)
+mainStroke.Thickness = 1.5
+mainStroke.Parent = Main
+
+-- Title bar
+local titleBar = Instance.new("Frame")
+titleBar.Size = UDim2.new(1, 0, 0, 40)
+titleBar.BackgroundColor3 = Color3.fromRGB(28, 28, 36)
+titleBar.BorderSizePixel = 0
+titleBar.Parent = Main
+
+local tbCorner = Instance.new("UICorner")
+tbCorner.CornerRadius = UDim.new(0, 10)
+tbCorner.Parent = titleBar
+
+local tbFix = Instance.new("Frame")
+tbFix.Size = UDim2.new(1, 0, 0, 15)
+tbFix.Position = UDim2.new(0, 0, 1, -15)
+tbFix.BackgroundColor3 = Color3.fromRGB(28, 28, 36)
+tbFix.BorderSizePixel = 0
+tbFix.Parent = titleBar
+
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, -50, 1, 0)
+title.Position = UDim2.new(0, 15, 0, 0)
+title.BackgroundTransparency = 1
+title.Text = "Behind Player Follow"
+title.TextColor3 = Color3.fromRGB(255, 80, 80)
+title.Font = Enum.Font.GothamBold
+title.TextSize = 16
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Parent = titleBar
+
+local closeBtn = Instance.new("TextButton")
+closeBtn.Size = UDim2.new(0, 30, 0, 30)
+closeBtn.Position = UDim2.new(1, -35, 0, 5)
+closeBtn.BackgroundColor3 = Color3.fromRGB(180, 40, 40)
+closeBtn.Text = "X"
+closeBtn.TextColor3 = Color3.new(1, 1, 1)
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.TextSize = 14
+closeBtn.Parent = titleBar
+
+local cbCorner = Instance.new("UICorner")
+cbCorner.CornerRadius = UDim.new(0, 6)
+cbCorner.Parent = closeBtn
+
+-- Status label
+local statusLabel = Instance.new("TextLabel")
+statusLabel.Size = UDim2.new(1, -20, 0, 28)
+statusLabel.Position = UDim2.new(0, 10, 0, 50)
+statusLabel.BackgroundTransparency = 1
+statusLabel.Text = "Status: Idle"
 statusLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
 statusLabel.Font = Enum.Font.GothamBold
+statusLabel.TextSize = 13
+statusLabel.TextXAlignment = Enum.TextXAlignment.Left
+statusLabel.Parent = Main
 
-UI:CreateButton(mainTab, "STOP FOLLOWING", function()
-    stopLoop()
-    statusLabel.Text = "Status: Idle"
-    statusLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
-end, Color3.fromRGB(180, 0, 0))
+-- Stop button
+local stopBtn = Instance.new("TextButton")
+stopBtn.Size = UDim2.new(1, -20, 0, 34)
+stopBtn.Position = UDim2.new(0, 10, 0, 84)
+stopBtn.BackgroundColor3 = Color3.fromRGB(180, 0, 0)
+stopBtn.Text = "STOP FOLLOWING"
+stopBtn.TextColor3 = Color3.new(1, 1, 1)
+stopBtn.Font = Enum.Font.GothamBold
+stopBtn.TextSize = 13
+stopBtn.Parent = Main
 
-UI:CreateLabel(mainTab, "Click a player to start:")
+local sbCorner = Instance.new("UICorner")
+sbCorner.CornerRadius = UDim.new(0, 6)
+sbCorner.Parent = stopBtn
 
+-- Player list
 local listFrame = Instance.new("ScrollingFrame")
-listFrame.Size = UDim2.new(1, -10, 0, 240)
+listFrame.Size = UDim2.new(1, -20, 0, 250)
+listFrame.Position = UDim2.new(0, 10, 0, 128)
 listFrame.BackgroundColor3 = Color3.fromRGB(28, 28, 36)
 listFrame.BorderSizePixel = 0
 listFrame.ScrollBarThickness = 4
 listFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
-listFrame.Parent = mainTab
+listFrame.Parent = Main
 
-local listCorner = Instance.new("UICorner")
-listCorner.CornerRadius = UDim.new(0, 6)
-listCorner.Parent = listFrame
+local lfCorner = Instance.new("UICorner")
+lfCorner.CornerRadius = UDim.new(0, 6)
+lfCorner.Parent = listFrame
 
 local listLayout = Instance.new("UIListLayout")
 listLayout.Padding = UDim.new(0, 2)
 listLayout.Parent = listFrame
 
+-- Toggle button (shown when main is closed)
+local ToggleBtn = Instance.new("TextButton")
+ToggleBtn.Size = UDim2.new(0, 140, 0, 44)
+ToggleBtn.Position = UDim2.new(0, 20, 0, 20)
+ToggleBtn.BackgroundColor3 = Color3.fromRGB(180, 40, 40)
+ToggleBtn.Text = "Behind Player"
+ToggleBtn.TextColor3 = Color3.new(1, 1, 1)
+ToggleBtn.Font = Enum.Font.GothamBold
+ToggleBtn.TextSize = 14
+ToggleBtn.Visible = false
+ToggleBtn.Parent = ScreenGui
+
+local tgCorner = Instance.new("UICorner")
+tgCorner.CornerRadius = UDim.new(0, 6)
+tgCorner.Parent = ToggleBtn
+
+-- Toggle drag + click
+local dragStart, startPos, moved = nil, nil, false
+ToggleBtn.MouseButton1Down:Connect(function()
+    dragStart = UserInputService:GetMouseLocation()
+    startPos = ToggleBtn.Position
+    moved = false
+end)
+UserInputService.InputChanged:Connect(function(input)
+    if dragStart and (input.UserInputType == Enum.UserInputType.MouseMovement
+                    or input.UserInputType == Enum.UserInputType.Touch) then
+        local delta = UserInputService:GetMouseLocation() - dragStart
+        if delta.Magnitude > 5 then moved = true end
+        if moved then
+            ToggleBtn.Position = UDim2.new(
+                startPos.X.Scale, startPos.X.Offset + delta.X,
+                startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+        end
+    end
+end)
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1
+    or input.UserInputType == Enum.UserInputType.Touch then
+        task.delay(0.05, function() dragStart = nil end)
+    end
+end)
+ToggleBtn.MouseButton1Click:Connect(function()
+    if moved then moved = false; return end
+    Main.Visible = true
+    ToggleBtn.Visible = false
+end)
+closeBtn.MouseButton1Click:Connect(function()
+    Main.Visible = false
+    ToggleBtn.Visible = true
+end)
+stopBtn.MouseButton1Click:Connect(function()
+    stopLoop()
+    statusLabel.Text = "Status: Idle"
+    statusLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
+end)
+
+-- ================= Player list =================
 local function refreshList()
     for _, c in ipairs(listFrame:GetChildren()) do
         if c:IsA("TextButton") then c:Destroy() end
     end
+
     for _, player in ipairs(Players:GetPlayers()) do
-        -- FIX: no `continue` keyword (breaks some executors)
         if player ~= LocalPlayer then
             local btn = Instance.new("TextButton")
             btn.Size = UDim2.new(1, -6, 0, 28)
@@ -465,6 +350,7 @@ local function refreshList()
             end)
         end
     end
+
     listFrame.CanvasSize = UDim2.new(0, 0, 0, listLayout.AbsoluteContentSize.Y + 8)
 end
 
@@ -477,15 +363,10 @@ Players.PlayerRemoving:Connect(function(p)
     if p == selectedPlayer then
         stopLoop()
         statusLabel.Text = "Status: Idle"
+        statusLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
     end
     task.wait(0.2); refreshList()
 end)
 
-UI:CreateButton(mainTab, "Unload GUI", function()
-    scriptKilled = true
-    stopLoop()
-    if UI.ScreenGui then UI.ScreenGui:Destroy() end
-end, Color3.fromRGB(60, 60, 70))
-
 refreshList()
-warn("[BPT] UI ready — if you still see nothing, the executor is blocking ScreenGui")
+warn("[BPF] UI ready")
