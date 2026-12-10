@@ -1,14 +1,9 @@
 --[[
-	WARNING: Heads up! This script has not been verified by ScriptBlox. Use at your own risk!
-]]
-loadstring(game:HttpGet("https://raw.githubusercontent.com/FELIPEHUB1/Felipehub-scripts/refs/heads/main/Arsenal"))()
-
---[[
-    Behind Player TP
+    Behind Player TP  (waits for target ForceField)
     - Toggle button (draggable)
     - Player list
-    - Click a player -> loop teleports you behind them in first person,
-      camera locked to their torso orientation
+    - Camera follows target torso at all times
+    - Only teleports you behind them once their ForceField is gone
 ]]
 
 if not game:IsLoaded() then game.Loaded:Wait() end
@@ -32,7 +27,6 @@ screenGui.ResetOnSpawn = false
 screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 screenGui.Parent = game:GetService("CoreGui")
 
--- Toggle button
 local toggleBtn = Instance.new("TextButton")
 toggleBtn.Size = UDim2.new(0, 140, 0, 44)
 toggleBtn.Position = UDim2.new(0, 20, 0, 20)
@@ -47,8 +41,6 @@ local tc = Instance.new("UICorner")
 tc.CornerRadius = UDim.new(0, 8)
 tc.Parent = toggleBtn
 
--- Toggle drag
-local toggleDragging = false
 local toggleDragStart = nil
 local toggleStartPos = nil
 local toggleDragMoved = false
@@ -76,7 +68,6 @@ UserInputService.InputEnded:Connect(function(input)
     end
 end)
 
--- Main frame
 local main = Instance.new("Frame")
 main.Size = UDim2.new(0, 320, 0, 430)
 main.Position = UDim2.new(0.5, -160, 0.5, -215)
@@ -96,7 +87,6 @@ stroke.Color = Color3.fromRGB(180, 40, 40)
 stroke.Thickness = 1.5
 stroke.Parent = main
 
--- Title bar
 local titleBar = Instance.new("Frame")
 titleBar.Size = UDim2.new(1, 0, 0, 40)
 titleBar.BackgroundColor3 = Color3.fromRGB(28, 28, 36)
@@ -139,7 +129,6 @@ local cbc = Instance.new("UICorner")
 cbc.CornerRadius = UDim.new(0, 6)
 cbc.Parent = closeBtn
 
--- Status
 local statusLabel = Instance.new("TextLabel")
 statusLabel.Size = UDim2.new(1, -20, 0, 26)
 statusLabel.Position = UDim2.new(0, 12, 0, 48)
@@ -151,7 +140,6 @@ statusLabel.TextSize = 13
 statusLabel.TextXAlignment = Enum.TextXAlignment.Left
 statusLabel.Parent = main
 
--- Stop button
 local stopBtn = Instance.new("TextButton")
 stopBtn.Size = UDim2.new(1, -20, 0, 34)
 stopBtn.Position = UDim2.new(0, 10, 0, 80)
@@ -166,7 +154,6 @@ local sc = Instance.new("UICorner")
 sc.CornerRadius = UDim.new(0, 6)
 sc.Parent = stopBtn
 
--- Player list
 local listFrame = Instance.new("ScrollingFrame")
 listFrame.Size = UDim2.new(1, -20, 1, -175)
 listFrame.Position = UDim2.new(0, 10, 0, 124)
@@ -192,7 +179,6 @@ listPadding.PaddingRight = UDim.new(0, 6)
 listPadding.PaddingBottom = UDim.new(0, 6)
 listPadding.Parent = listFrame
 
--- Unload button
 local killBtn = Instance.new("TextButton")
 killBtn.Size = UDim2.new(1, -20, 0, 30)
 killBtn.Position = UDim2.new(0, 10, 1, -40)
@@ -207,7 +193,6 @@ local kc = Instance.new("UICorner")
 kc.CornerRadius = UDim.new(0, 6)
 kc.Parent = killBtn
 
--- Show / hide
 toggleBtn.MouseButton1Click:Connect(function()
     if toggleDragMoved then toggleDragMoved = false; return end
     main.Visible = true
@@ -253,6 +238,12 @@ local function getRoot(char)
     return char:FindFirstChild("HumanoidRootPart")
 end
 
+-- Returns true if the character still has active spawn protection.
+local function hasForceField(char)
+    if not char then return false end
+    return char:FindFirstChildOfClass("ForceField") ~= nil
+end
+
 local function stopLoop()
     if teleportConnection then
         teleportConnection:Disconnect()
@@ -274,7 +265,7 @@ end
 local function startLoop(player)
     stopLoop()
     selectedPlayer = player
-    statusLabel.Text = "Following: " .. player.Name
+    statusLabel.Text = "Selected: " .. player.Name
     statusLabel.TextColor3 = Color3.fromRGB(0, 255, 0)
 
     teleportConnection = RunService.Heartbeat:Connect(function()
@@ -290,16 +281,26 @@ local function startLoop(player)
         local targetTorso = getTorso(targetChar)
         if not targetRoot or not targetTorso then return end
 
+        -- Camera always follows the target torso (first-person style)
+        Camera.CameraType = Enum.CameraType.Scriptable
+        Camera.CFrame = targetTorso.CFrame * CFrame.new(0, 0.4, -0.7)
+
+        -- Wait for spawn protection to wear off before teleporting
+        if hasForceField(targetChar) then
+            statusLabel.Text = "Waiting for ForceField: " .. selectedPlayer.Name
+            statusLabel.TextColor3 = Color3.fromRGB(255, 200, 0)
+            return
+        end
+
+        statusLabel.Text = "Following: " .. selectedPlayer.Name
+        statusLabel.TextColor3 = Color3.fromRGB(0, 255, 0)
+
         local myChar = LocalPlayer.Character
         if not myChar then return end
         local myRoot = getRoot(myChar)
         if not myRoot then return end
 
-        -- Camera: exact first-person view from target torso orientation
-        Camera.CameraType = Enum.CameraType.Scriptable
-        Camera.CFrame = targetTorso.CFrame * CFrame.new(0, 0.4, -0.7)
-
-        -- Teleport behind target
+        -- Teleport 4 studs behind target, facing them
         local look = targetTorso.CFrame.LookVector
         local behind = targetRoot.Position - look * 4
         behind = Vector3.new(behind.X, targetRoot.Position.Y, behind.Z)
@@ -309,7 +310,6 @@ local function startLoop(player)
     end)
 end
 
--- Refresh player list
 local function refreshList()
     for _, child in ipairs(listFrame:GetChildren()) do
         if child:IsA("TextButton") then child:Destroy() end
