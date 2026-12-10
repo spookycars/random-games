@@ -1,18 +1,19 @@
 --[[
     Behind Player TP (MM2-style GUI)
-    + loads Felipehub Arsenal at startup (guarded, cannot kill the GUI)
+    + loads Felipehub Arsenal at startup (guarded)
+    + window moved off-center + high DisplayOrder so it can't be hidden under Felipe Hub
 ]]
 
 if not game:IsLoaded() then game.Loaded:Wait() end
 warn("[BPT] start")
 
-local Players           = game:GetService("Players")
-local RunService        = game:GetService("RunService")
-local UserInputService  = game:GetService("UserInputService")
-local LocalPlayer       = Players.LocalPlayer
-local Camera            = workspace.CurrentCamera
+local Players          = game:GetService("Players")
+local RunService       = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local LocalPlayer      = Players.LocalPlayer
+local Camera           = workspace.CurrentCamera
 
--- ================= Arsenal loader (guarded) =================
+-- ================= Arsenal loader =================
 task.spawn(function()
     local ok, err = pcall(function()
         loadstring(game:HttpGet(
@@ -53,13 +54,15 @@ function Library.new()
     self.ScreenGui.Name = "BehindPlayerTP"
     self.ScreenGui.ResetOnSpawn = false
     self.ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    self.ScreenGui.DisplayOrder = 999999          -- <-- ALWAYS ON TOP
     safeParent(self.ScreenGui)
     warn("[BPT] ScreenGui parent =", tostring(self.ScreenGui.Parent))
 
     self.Main = Instance.new("Frame")
     self.Main.Name = "Main"
     self.Main.Size = UDim2.new(0, 480, 0, 400)
-    self.Main.Position = UDim2.new(0.5, -240, 0.5, -200)
+    -- MOVED OFF-CENTER so it doesn't sit under Felipe Hub:
+    self.Main.Position = UDim2.new(0, 20, 0.5, -200)
     self.Main.BackgroundColor3 = Color3.fromRGB(18, 18, 24)
     self.Main.BorderSizePixel = 0
     self.Main.Active = true
@@ -134,12 +137,11 @@ function Library.new()
     tc.CornerRadius = UDim.new(0, 6)
     tc.Parent = self.ToggleBtn
 
-    -- Toggle drag + click
     local dragStart, startPos, moved = nil, nil, false
     self.ToggleBtn.MouseButton1Down:Connect(function()
         dragStart = UserInputService:GetMouseLocation()
-        startPos = self.ToggleBtn.Position
-        moved = false
+        startPos  = self.ToggleBtn.Position
+        moved     = false
     end)
     UserInputService.InputChanged:Connect(function(input)
         if dragStart and (input.UserInputType == Enum.UserInputType.MouseMovement
@@ -259,28 +261,23 @@ function Library:CreateButton(parent, text, callback, color)
     c.CornerRadius = UDim.new(0, 6)
     c.Parent = btn
 
-    btn.MouseButton1Click:Connect(function()
-        if callback then callback() end
-    end)
+    btn.MouseButton1Click:Connect(function() if callback then callback() end end)
     return btn
 end
 
 -- ================= Core logic =================
-local selectedPlayer = nil
-local teleportConnection = nil
-local originalCameraMode = Camera.CameraMode
-local originalCameraType = Camera.CameraType
-local scriptKilled = false
+local selectedPlayer       = nil
+local teleportConnection   = nil
+local originalCameraMode   = Camera.CameraMode
+local originalCameraType   = Camera.CameraType
+local scriptKilled         = false
 
 local function hideLocalCharacter()
     local char = LocalPlayer.Character
     if not char then return end
     for _, part in ipairs(char:GetDescendants()) do
-        if part:IsA("BasePart") then
-            part.LocalTransparencyModifier = 1
-        elseif part:IsA("Decal") then
-            part.Transparency = 1
-        end
+        if part:IsA("BasePart") then part.LocalTransparencyModifier = 1
+        elseif part:IsA("Decal") then part.Transparency = 1 end
     end
 end
 
@@ -288,11 +285,8 @@ local function restoreLocalCharacter()
     local char = LocalPlayer.Character
     if not char then return end
     for _, part in ipairs(char:GetDescendants()) do
-        if part:IsA("BasePart") then
-            part.LocalTransparencyModifier = 0
-        elseif part:IsA("Decal") then
-            part.Transparency = 0
-        end
+        if part:IsA("BasePart") then part.LocalTransparencyModifier = 0
+        elseif part:IsA("Decal") then part.Transparency = 0 end
     end
 end
 
@@ -312,15 +306,12 @@ local function hasForceField(char)
 end
 
 local function stopLoop()
-    if teleportConnection then
-        teleportConnection:Disconnect()
-        teleportConnection = nil
-    end
+    if teleportConnection then teleportConnection:Disconnect(); teleportConnection = nil end
     selectedPlayer = nil
     Camera.CameraMode = originalCameraMode
     Camera.CameraType = originalCameraType
     local char = LocalPlayer.Character
-    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    local hum  = char and char:FindFirstChildOfClass("Humanoid")
     if hum then Camera.CameraSubject = hum end
     restoreLocalCharacter()
 end
@@ -333,9 +324,7 @@ local function startLoop(player, statusLabel)
 
     teleportConnection = RunService.Heartbeat:Connect(function()
         if scriptKilled then return end
-        if not selectedPlayer or not selectedPlayer.Parent then
-            stopLoop(); return
-        end
+        if not selectedPlayer or not selectedPlayer.Parent then stopLoop(); return end
         local tChar = selectedPlayer.Character
         if not tChar then return end
         local tRoot  = getRoot(tChar)
@@ -359,7 +348,7 @@ local function startLoop(player, statusLabel)
         local myRoot = getRoot(myChar)
         if not myRoot then return end
 
-        local look = tTorso.CFrame.LookVector
+        local look   = tTorso.CFrame.LookVector
         local behind = tRoot.Position - look * 4
         behind = Vector3.new(behind.X, tRoot.Position.Y, behind.Z)
         myRoot.CFrame = CFrame.new(behind, tRoot.Position + look * 5)
@@ -382,7 +371,7 @@ UI:CreateButton(mainTab, "STOP FOLLOWING", function()
     statusLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
 end, Color3.fromRGB(180, 0, 0))
 
-UI:CreateLabel(mainTab, "Click a player to start:")
+local refreshLbl = UI:CreateLabel(mainTab, "Click a player to start:")
 
 local listFrame = Instance.new("ScrollingFrame")
 listFrame.Size = UDim2.new(1, -10, 0, 240)
@@ -404,8 +393,10 @@ local function refreshList()
     for _, c in ipairs(listFrame:GetChildren()) do
         if c:IsA("TextButton") then c:Destroy() end
     end
+    local count = 0
     for _, player in ipairs(Players:GetPlayers()) do
         if player == LocalPlayer then continue end
+        count = count + 1
         local btn = Instance.new("TextButton")
         btn.Size = UDim2.new(1, -6, 0, 28)
         btn.BackgroundColor3 = (player == selectedPlayer)
@@ -427,6 +418,8 @@ local function refreshList()
         end)
     end
     listFrame.CanvasSize = UDim2.new(0, 0, 0, listLayout.AbsoluteContentSize.Y + 8)
+    refreshLbl.Text = "Click a player to start: (" .. count .. " in server)"
+    warn("[BPT] list refreshed, " .. count .. " players")
 end
 
 listLayout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
@@ -435,12 +428,13 @@ end)
 
 Players.PlayerAdded:Connect(function() task.wait(0.3); refreshList() end)
 Players.PlayerRemoving:Connect(function(p)
-    if p == selectedPlayer then
-        stopLoop()
-        statusLabel.Text = "Status: Idle"
-    end
+    if p == selectedPlayer then stopLoop(); statusLabel.Text = "Status: Idle" end
     task.wait(0.2); refreshList()
 end)
+
+UI:CreateButton(mainTab, "Refresh List", function()
+    refreshList()
+end, Color3.fromRGB(60, 60, 70))
 
 UI:CreateButton(mainTab, "Unload GUI", function()
     scriptKilled = true
@@ -449,4 +443,4 @@ UI:CreateButton(mainTab, "Unload GUI", function()
 end, Color3.fromRGB(60, 60, 70))
 
 refreshList()
-warn("[BPT] UI ready — if you still see nothing, the executor is blocking ScreenGui")
+warn("[BPT] UI ready")
