@@ -1,6 +1,112 @@
-for _, obj in ipairs(workspace.world.map.Atlantis.Puzzles.EtherealPuzzle:GetDescendants()) do
-    local cd = obj:FindFirstChildOfClass("ClickDetector")
-    local pp = obj:FindFirstChildOfClass("ProximityPrompt")
-    if cd then print("ClickDetector:", obj:GetFullName()) end
-    if pp then print("ProximityPrompt:", obj:GetFullName(), "HoldDuration:", pp.HoldDuration) end
+--// Ethereal Abyss Left Room - Teleport-and-Hold Solver
+if not game:IsLoaded() then game.Loaded:Wait() end
+
+local Workspace = game:GetService("Workspace")
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+
+local PUZZLE = Workspace.world.map.Atlantis.Puzzles.EtherealPuzzle
+local LEFT_ROOM = PUZZLE:FindFirstChild("LeftRoom") or PUZZLE
+
+--// Find every interactable button in the left room
+local function findButtons()
+    local buttons = {}
+    for _, obj in ipairs(LEFT_ROOM:GetDescendants()) do
+        if obj:IsA("BasePart") then
+            local cd = obj:FindFirstChildOfClass("ClickDetector")
+            local pp = obj:FindFirstChildOfClass("ProximityPrompt")
+            if cd or pp then
+                table.insert(buttons, obj)
+            end
+        end
+    end
+    return buttons
 end
+
+--// Teleport the player directly to a part
+local function teleportTo(part)
+    local char = LocalPlayer.Character
+    if not char then return false end
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    if not hrp then return false end
+    --// Put the player slightly above the button so they don't clip into it
+    hrp.CFrame = part.CFrame + Vector3.new(0, 2, 0)
+    return true
+end
+
+--// Fire a ProximityPrompt (ignores HoldDuration)
+local function firePrompt(part)
+    local pp = part:FindFirstChildOfClass("ProximityPrompt")
+    if pp and fireproximityprompt then
+        fireproximityprompt(pp)
+        return true
+    end
+    return false
+end
+
+--// Simulate holding a ClickDetector after teleporting next to it
+local function holdClickDetector(part, duration)
+    duration = duration or 1.5
+    local cd = part:FindFirstChildOfClass("ClickDetector")
+    if not cd then return false end
+
+    if mouse1down and mouse1up then
+        pcall(function()
+            cd.MaxActivationDistance = math.huge
+            mouse1down()
+            task.wait(duration)
+            mouse1up()
+        end)
+        return true
+    end
+
+    --// Fallback: single fire (only works if hold isn't enforced)
+    if fireclickdetector then
+        fireclickdetector(cd, 100)
+        return true
+    end
+    return false
+end
+
+local ROUNDS = 3
+local BUTTONS_PER_ROUND = 3
+local HOLD_TIME = 1.5
+
+for round = 1, ROUNDS do
+    print(("[Ethereal] Round %d/%d - scanning for buttons..."):format(round, ROUNDS))
+    local buttons = findButtons()
+    if #buttons == 0 then
+        warn("[Ethereal] No buttons found in LeftRoom. Are you inside the left room?")
+        break
+    end
+
+    local pressed = 0
+    for _, part in ipairs(buttons) do
+        if pressed >= BUTTONS_PER_ROUND then break end
+
+        --// 1. Teleport to the button
+        if not teleportTo(part) then
+            warn("[Ethereal] Teleport failed - character not ready.")
+            break
+        end
+        task.wait(0.2)
+
+        --// 2. Trigger it from close range
+        if firePrompt(part) then
+            pressed = pressed + 1
+            print("  Prompt fired at:", part:GetFullName())
+        elseif holdClickDetector(part, HOLD_TIME) then
+            pressed = pressed + 1
+            print("  ClickDetector held at:", part:GetFullName())
+        else
+            warn("  Could not trigger:", part:GetFullName())
+        end
+
+        task.wait(0.4)
+    end
+
+    print(("[Ethereal] Round %d: pressed %d/%d"):format(round, pressed, BUTTONS_PER_ROUND))
+    task.wait(2.0)
+end
+
+print("[Ethereal] Done.")
