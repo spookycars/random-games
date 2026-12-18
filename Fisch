@@ -1,0 +1,206 @@
+--// Fisch Event List GUI
+--// Version: 1.0.0
+
+if not game:IsLoaded() then game.Loaded:Wait() end
+
+local Players = game:GetService("Players")
+local Workspace = game:GetService("Workspace")
+local CoreGui = game:GetService("CoreGui")
+local RunService = game:GetService("RunService")
+
+local LocalPlayer = Players.LocalPlayer
+
+--// Configuration
+local UPDATE_INTERVAL = 1.5 -- seconds between event scans
+local MENU_FOLDER_NAME = "!!! MENU RINGS"
+local PROPS_FOLDER_NAME = "Props"
+
+--// Utility: Create the GUI
+local function createEventListGui()
+    local screenGui = Instance.new("ScreenGui")
+    screenGui.Name = "FischEventListGui"
+    screenGui.ResetOnSpawn = false
+    screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    screenGui.Parent = CoreGui
+
+    --// Main Frame
+    local mainFrame = Instance.new("Frame")
+    mainFrame.Name = "MainFrame"
+    mainFrame.Size = UDim2.new(0, 260, 0, 300)
+    mainFrame.Position = UDim2.new(0.8, -130, 0.2, -150)
+    mainFrame.BackgroundColor3 = Color3.fromRGB(18, 18, 24)
+    mainFrame.BorderSizePixel = 0
+    mainFrame.Active = true
+    mainFrame.Draggable = true
+    mainFrame.Parent = screenGui
+
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 8)
+    corner.Parent = mainFrame
+
+    local stroke = Instance.new("UIStroke")
+    stroke.Color = Color3.fromRGB(0, 150, 255)
+    stroke.Thickness = 1.5
+    stroke.Parent = mainFrame
+
+    --// Title Bar
+    local titleBar = Instance.new("Frame")
+    titleBar.Name = "TitleBar"
+    titleBar.Size = UDim2.new(1, 0, 0, 32)
+    titleBar.BackgroundColor3 = Color3.fromRGB(28, 28, 36)
+    titleBar.BorderSizePixel = 0
+    titleBar.Parent = mainFrame
+
+    local titleCorner = Instance.new("UICorner")
+    titleCorner.CornerRadius = UDim.new(0, 8)
+    titleCorner.Parent = titleBar
+
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, -40, 1, 0)
+    title.Position = UDim2.new(0, 10, 0, 0)
+    title.BackgroundTransparency = 1
+    title.Text = "Fisch Active Events"
+    title.TextColor3 = Color3.fromRGB(0, 200, 255)
+    title.Font = Enum.Font.GothamBold
+    title.TextSize = 14
+    title.TextXAlignment = Enum.TextXAlignment.Left
+    title.Parent = titleBar
+
+    --// Refresh Button
+    local refreshBtn = Instance.new("TextButton")
+    refreshBtn.Size = UDim2.new(0, 24, 0, 24)
+    refreshBtn.Position = UDim2.new(1, -30, 0.5, -12)
+    refreshBtn.BackgroundColor3 = Color3.fromRGB(0, 150, 255)
+    refreshBtn.Text = "⟳"
+    refreshBtn.TextColor3 = Color3.new(1, 1, 1)
+    refreshBtn.Font = Enum.Font.GothamBold
+    refreshBtn.TextSize = 16
+    refreshBtn.Parent = titleBar
+
+    local refreshCorner = Instance.new("UICorner")
+    refreshCorner.CornerRadius = UDim.new(0, 6)
+    refreshCorner.Parent = refreshBtn
+
+    --// Event List Container
+    local eventListFrame = Instance.new("ScrollingFrame")
+    eventListFrame.Name = "EventList"
+    eventListFrame.Size = UDim2.new(1, -10, 1, -42)
+    eventListFrame.Position = UDim2.new(0, 5, 0, 37)
+    eventListFrame.BackgroundTransparency = 1
+    eventListFrame.BorderSizePixel = 0
+    eventListFrame.ScrollBarThickness = 4
+    eventListFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
+    eventListFrame.Parent = mainFrame
+
+    local listLayout = Instance.new("UIListLayout")
+    listLayout.Padding = UDim.new(0, 4)
+    listLayout.Parent = eventListFrame
+
+    --// Status Label (shown when no events are active)
+    local statusLabel = Instance.new("TextLabel")
+    statusLabel.Name = "StatusLabel"
+    statusLabel.Size = UDim2.new(1, 0, 0, 40)
+    statusLabel.BackgroundTransparency = 1
+    statusLabel.Text = "Scanning for events..."
+    statusLabel.TextColor3 = Color3.fromRGB(160, 160, 170)
+    statusLabel.Font = Enum.Font.Gotham
+    statusLabel.TextSize = 12
+    statusLabel.Visible = true
+    statusLabel.Parent = eventListFrame
+
+    return {
+        ScreenGui = screenGui,
+        MainFrame = mainFrame,
+        EventListFrame = eventListFrame,
+        StatusLabel = statusLabel,
+        RefreshButton = refreshBtn,
+        ListLayout = listLayout,
+    }
+end
+
+local gui = createEventListGui()
+
+--// Function to get the Props folder (the source of event data)
+local function getPropsFolder()
+    local menuFolder = Workspace:FindFirstChild(MENU_FOLDER_NAME)
+    if not menuFolder then return nil end
+    return menuFolder:FindFirstChild(PROPS_FOLDER_NAME)
+end
+
+--// Function to update the GUI with the latest events
+local function updateEventList()
+    local propsFolder = getPropsFolder()
+    if not propsFolder then
+        gui.StatusLabel.Text = "Event data folder not found.\nAre you in a Fisch server?"
+        gui.StatusLabel.Visible = true
+        return
+    end
+
+    --// Clear existing event entries
+    for _, child in ipairs(gui.EventListFrame:GetChildren()) do
+        if child:IsA("Frame") then
+            child:Destroy()
+        end
+    end
+
+    --// Collect all active event models
+    local activeEvents = {}
+    for _, child in ipairs(propsFolder:GetChildren()) do
+        if child:IsA("Model") then
+            table.insert(activeEvents, child.Name)
+        end
+    end
+
+    --// Update status label and list
+    if #activeEvents == 0 then
+        gui.StatusLabel.Text = "No active events currently."
+        gui.StatusLabel.Visible = true
+    else
+        gui.StatusLabel.Visible = false
+        table.sort(activeEvents) --// Sort alphabetically for readability
+
+        for i, eventName in ipairs(activeEvents) do
+            local eventFrame = Instance.new("Frame")
+            eventFrame.Size = UDim2.new(1, 0, 0, 28)
+            eventFrame.BackgroundColor3 = Color3.fromRGB(40, 40, 50)
+            eventFrame.BorderSizePixel = 0
+            eventFrame.Parent = gui.EventListFrame
+
+            local eventCorner = Instance.new("UICorner")
+            eventCorner.CornerRadius = UDim.new(0, 4)
+            eventCorner.Parent = eventFrame
+
+            local eventLabel = Instance.new("TextLabel")
+            eventLabel.Size = UDim2.new(1, -10, 1, 0)
+            eventLabel.Position = UDim2.new(0, 5, 0, 0)
+            eventLabel.BackgroundTransparency = 1
+            eventLabel.Text = "• " .. eventName
+            eventLabel.TextColor3 = Color3.fromRGB(220, 220, 220)
+            eventLabel.Font = Enum.Font.Gotham
+            eventLabel.TextSize = 12
+            eventLabel.TextXAlignment = Enum.TextXAlignment.Left
+            eventLabel.Parent = eventFrame
+        end
+    end
+
+    --// Update the scroll canvas size
+    gui.EventListFrame.CanvasSize = UDim2.new(0, 0, 0, #activeEvents * 32 + 40)
+end
+
+--// Manual refresh button
+gui.RefreshButton.MouseButton1Click:Connect(function()
+    updateEventList()
+end)
+
+--// Automatic periodic updates
+task.spawn(function()
+    while true do
+        pcall(updateEventList)
+        task.wait(UPDATE_INTERVAL)
+    end
+end)
+
+--// Initial scan
+updateEventList()
+
+warn("[Fisch Event List] GUI loaded and scanning for events.")
