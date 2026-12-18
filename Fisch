@@ -1,5 +1,5 @@
---// Fisch Event List GUI
---// Version: 1.0.0
+--// Fisch Event List GUI (Multi-Location Scanner)
+--// Version: 1.1.0
 
 if not game:IsLoaded() then game.Loaded:Wait() end
 
@@ -11,11 +11,9 @@ local RunService = game:GetService("RunService")
 local LocalPlayer = Players.LocalPlayer
 
 --// Configuration
-local UPDATE_INTERVAL = 1.5 -- seconds between event scans
-local MENU_FOLDER_NAME = "!!! MENU RINGS"
-local PROPS_FOLDER_NAME = "Props"
+local UPDATE_INTERVAL = 1.5 -- seconds between scans
 
---// Utility: Create the GUI
+--// Utility: Create the GUI (same as before)
 local function createEventListGui()
     local screenGui = Instance.new("ScreenGui")
     screenGui.Name = "FischEventListGui"
@@ -23,7 +21,6 @@ local function createEventListGui()
     screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
     screenGui.Parent = CoreGui
 
-    --// Main Frame
     local mainFrame = Instance.new("Frame")
     mainFrame.Name = "MainFrame"
     mainFrame.Size = UDim2.new(0, 260, 0, 300)
@@ -43,7 +40,6 @@ local function createEventListGui()
     stroke.Thickness = 1.5
     stroke.Parent = mainFrame
 
-    --// Title Bar
     local titleBar = Instance.new("Frame")
     titleBar.Name = "TitleBar"
     titleBar.Size = UDim2.new(1, 0, 0, 32)
@@ -66,7 +62,6 @@ local function createEventListGui()
     title.TextXAlignment = Enum.TextXAlignment.Left
     title.Parent = titleBar
 
-    --// Refresh Button
     local refreshBtn = Instance.new("TextButton")
     refreshBtn.Size = UDim2.new(0, 24, 0, 24)
     refreshBtn.Position = UDim2.new(1, -30, 0.5, -12)
@@ -81,7 +76,6 @@ local function createEventListGui()
     refreshCorner.CornerRadius = UDim.new(0, 6)
     refreshCorner.Parent = refreshBtn
 
-    --// Event List Container
     local eventListFrame = Instance.new("ScrollingFrame")
     eventListFrame.Name = "EventList"
     eventListFrame.Size = UDim2.new(1, -10, 1, -42)
@@ -96,7 +90,6 @@ local function createEventListGui()
     listLayout.Padding = UDim.new(0, 4)
     listLayout.Parent = eventListFrame
 
-    --// Status Label (shown when no events are active)
     local statusLabel = Instance.new("TextLabel")
     statusLabel.Name = "StatusLabel"
     statusLabel.Size = UDim2.new(1, 0, 0, 40)
@@ -114,50 +107,87 @@ local function createEventListGui()
         EventListFrame = eventListFrame,
         StatusLabel = statusLabel,
         RefreshButton = refreshBtn,
-        ListLayout = listLayout,
     }
 end
 
 local gui = createEventListGui()
 
---// Function to get the Props folder (the source of event data)
-local function getPropsFolder()
-    local menuFolder = Workspace:FindFirstChild(MENU_FOLDER_NAME)
-    if not menuFolder then return nil end
-    return menuFolder:FindFirstChild(PROPS_FOLDER_NAME)
-end
+--// Function to gather events from all known locations
+local function getAllActiveEvents()
+    local events = {}
 
---// Function to update the GUI with the latest events
-local function updateEventList()
-    local propsFolder = getPropsFolder()
-    if not propsFolder then
-        gui.StatusLabel.Text = "Event data folder not found.\nAre you in a Fisch server?"
-        gui.StatusLabel.Visible = true
-        return
+    --// 1. Check "!!! MENU RINGS" -> "Props" (for non-Shark Hunt events)
+    local menuFolder = Workspace:FindFirstChild("!!! MENU RINGS")
+    if menuFolder then
+        local props = menuFolder:FindFirstChild("Props")
+        if props then
+            for _, child in ipairs(props:GetChildren()) do
+                if child:IsA("Model") then
+                    table.insert(events, child.Name)
+                end
+            end
+        end
     end
 
-    --// Clear existing event entries
+    --// 2. Check "zones" -> "fishing" (for Shark Hunts, etc.)
+    local zones = Workspace:FindFirstChild("zones")
+    if zones then
+        local fishing = zones:FindFirstChild("fishing")
+        if fishing then
+            for _, part in ipairs(fishing:GetChildren()) do
+                if part:IsA("BasePart") then
+                    --// The part's name is the event name
+                    table.insert(events, part.Name)
+                end
+            end
+        end
+    end
+
+    --// 3. Check Terrain for POIHeader attachments (fallback)
+    for _, attachment in ipairs(Workspace.Terrain:GetChildren()) do
+        if attachment:IsA("Attachment") then
+            local poi = attachment:FindFirstChild("POIHeader")
+            if poi and poi.Enabled then
+                local titleLabel = poi:FindFirstChild("title", true)
+                if titleLabel and titleLabel.Text then
+                    table.insert(events, titleLabel.Text)
+                end
+            end
+        end
+    end
+
+    --// Remove duplicates and sort
+    local unique = {}
+    for _, name in ipairs(events) do
+        if not unique[name] then
+            unique[name] = true
+        end
+    end
+    local sorted = {}
+    for name, _ in pairs(unique) do
+        table.insert(sorted, name)
+    end
+    table.sort(sorted)
+
+    return sorted
+end
+
+--// Function to update the GUI
+local function updateEventList()
+    local activeEvents = getAllActiveEvents()
+
+    --// Clear existing entries
     for _, child in ipairs(gui.EventListFrame:GetChildren()) do
         if child:IsA("Frame") then
             child:Destroy()
         end
     end
 
-    --// Collect all active event models
-    local activeEvents = {}
-    for _, child in ipairs(propsFolder:GetChildren()) do
-        if child:IsA("Model") then
-            table.insert(activeEvents, child.Name)
-        end
-    end
-
-    --// Update status label and list
     if #activeEvents == 0 then
-        gui.StatusLabel.Text = "No active events currently."
+        gui.StatusLabel.Text = "No active events found.\n(The script checked all known locations.)"
         gui.StatusLabel.Visible = true
     else
         gui.StatusLabel.Visible = false
-        table.sort(activeEvents) --// Sort alphabetically for readability
 
         for i, eventName in ipairs(activeEvents) do
             local eventFrame = Instance.new("Frame")
@@ -183,16 +213,13 @@ local function updateEventList()
         end
     end
 
-    --// Update the scroll canvas size
     gui.EventListFrame.CanvasSize = UDim2.new(0, 0, 0, #activeEvents * 32 + 40)
 end
 
---// Manual refresh button
-gui.RefreshButton.MouseButton1Click:Connect(function()
-    updateEventList()
-end)
+--// Manual refresh
+gui.RefreshButton.MouseButton1Click:Connect(updateEventList)
 
---// Automatic periodic updates
+--// Automatic updates
 task.spawn(function()
     while true do
         pcall(updateEventList)
@@ -203,4 +230,4 @@ end)
 --// Initial scan
 updateEventList()
 
-warn("[Fisch Event List] GUI loaded and scanning for events.")
+warn("[Fisch Event List] Multi-location scanner loaded.")
