@@ -1,27 +1,62 @@
---// Ethereal Abyss diagnostic: find interactables nearby
+--// Ethereal Abyss diagnostic -> auto-copies result to clipboard
+if not game:IsLoaded() then game.Loaded:Wait() end
+
 local Players = game:GetService("Players")
 local LocalPlayer = Players.LocalPlayer
 local char = LocalPlayer.Character
-if not char or not char:FindFirstChild("HumanoidRootPart") then
-    warn("Character not ready"); return
-end
-local myPos = char.HumanoidRootPart.Position
 
-print("===== INTERACTABLES WITHIN 250 STUDS =====")
+local lines = {}
+table.insert(lines, "===== ETHEREAL ABYSS DIAGNOSTIC =====")
+
 local count = 0
-for _, obj in ipairs(workspace:GetDescendants()) do
-    if obj:IsA("BasePart") then
-        local dist = (obj.Position - myPos).Magnitude
-        if dist < 250 then
-            local cd = obj:FindFirstChildOfClass("ClickDetector")
-            local pp = obj:FindFirstChildOfClass("ProximityPrompt")
-            if cd or pp then
-                count = count + 1
-                local kind = cd and "ClickDetector" or "ProximityPrompt"
-                print(string.format("[%d] %s | %s | dist=%.1f", count, kind, obj.Name, dist))
-                print("    Path: " .. obj:GetFullName())
+if not char or not char:FindFirstChild("HumanoidRootPart") then
+    table.insert(lines, "Character not ready - re-run after spawning.")
+else
+    local myPos = char.HumanoidRootPart.Position
+    for _, obj in ipairs(workspace:GetDescendants()) do
+        if obj:IsA("BasePart") then
+            local dist = (obj.Position - myPos).Magnitude
+            if dist < 250 then
+                local cd = obj:FindFirstChildOfClass("ClickDetector")
+                local pp = obj:FindFirstChildOfClass("ProximityPrompt")
+                if cd or pp then
+                    count = count + 1
+                    local kind = cd and "ClickDetector" or "ProximityPrompt"
+                    table.insert(lines, string.format("[%d] %s | %s | dist=%.1f", count, kind, obj.Name, dist))
+                    table.insert(lines, "    Path: " .. obj:GetFullName())
+                end
             end
         end
     end
+    table.insert(lines, "")
+    table.insert(lines, "===== TOTAL: " .. count .. " =====")
 end
-print("===== DONE: " .. count .. " found =====")
+
+local fullText = table.concat(lines, "\n")
+
+--// Copy to clipboard automatically (tries several executor functions)
+local copied = false
+for _, fn in ipairs({
+    function() if setclipboard then setclipboard(fullText) return true end end,
+    function() if toclipboard then toclipboard(fullText) return true end end,
+    function() if writeclipboard then writeclipboard(fullText) return true end end,
+}) do
+    local ok, res = pcall(fn)
+    if ok and res then copied = true break end
+end
+
+--// Notify result
+pcall(function()
+    game:GetService("StarterGui"):SetCore("SendNotification", {
+        Title = "Ethereal Diagnostic",
+        Text = copied and ("Copied to clipboard (" .. count .. " matches) - paste it in chat")
+                        or ("Clipboard failed - see console (" .. count .. " matches)"),
+        Duration = 6
+    })
+end)
+
+--// Fallback: if clipboard failed, print so you can grab it from executor console
+if not copied then
+    warn("[Ethereal Diag] Clipboard unavailable. Output:")
+    warn(fullText)
+end
