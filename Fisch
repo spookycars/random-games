@@ -1,229 +1,27 @@
---// Fisch Event Diagnostic + Copyable Output GUI
---// Runs a scan and shows results in a copy-pasteable window
+--// Ethereal Abyss diagnostic: find interactables nearby
+local Players = game:GetService("Players")
+local LocalPlayer = Players.LocalPlayer
+local char = LocalPlayer.Character
+if not char or not char:FindFirstChild("HumanoidRootPart") then
+    warn("Character not ready"); return
+end
+local myPos = char.HumanoidRootPart.Position
 
-if not game:IsLoaded() then game.Loaded:Wait() end
-
-local CoreGui = game:GetService("CoreGui")
-local StarterGui = game:GetService("StarterGui")
-
---// Build the results text first so the GUI can display it immediately
-local keywords = {"shark", "hunt", "megalodon", "hammerhead", "whale", "orca", "event"}
-local results = {}
-local found = 0
-
-table.insert(results, "===== FISCH EVENT DIAGNOSTIC =====")
-table.insert(results, "Time: " .. os.date("%Y-%m-%d %H:%M:%S"))
-table.insert(results, "")
-
+print("===== INTERACTABLES WITHIN 250 STUDS =====")
+local count = 0
 for _, obj in ipairs(workspace:GetDescendants()) do
-    local lower = string.lower(obj.Name)
-    for _, kw in ipairs(keywords) do
-        if string.find(lower, kw, 1, true) then
-            found = found + 1
-            table.insert(results, string.format("[%d] Name: %s", found, obj.Name))
-            table.insert(results, string.format("    Class: %s", obj.ClassName))
-            table.insert(results, string.format("    Path:  %s", obj:GetFullName()))
-            break
+    if obj:IsA("BasePart") then
+        local dist = (obj.Position - myPos).Magnitude
+        if dist < 250 then
+            local cd = obj:FindFirstChildOfClass("ClickDetector")
+            local pp = obj:FindFirstChildOfClass("ProximityPrompt")
+            if cd or pp then
+                count = count + 1
+                local kind = cd and "ClickDetector" or "ProximityPrompt"
+                print(string.format("[%d] %s | %s | dist=%.1f", count, kind, obj.Name, dist))
+                print("    Path: " .. obj:GetFullName())
+            end
         end
     end
 end
-
-table.insert(results, "")
-table.insert(results, "===== TOTAL MATCHES: " .. found .. " =====")
-
---// Also dump the likely event folders (structure only)
-table.insert(results, "")
-table.insert(results, "===== FOLDER STRUCTURE DUMP =====")
-local function dumpFolder(root, depth, maxDepth)
-    if not root or depth > maxDepth then return end
-    for _, child in ipairs(root:GetChildren()) do
-        table.insert(results, string.rep("  ", depth) .. child.Name .. " [" .. child.ClassName .. "]")
-        if child:IsA("Folder") or child:IsA("Model") then
-            dumpFolder(child, depth + 1, maxDepth)
-        end
-    end
-end
-
-for _, name in ipairs({"!!! MENU RINGS", "zones", "Props", "Events", "Hunts", "SharkHunt", "FishingZone"}) do
-    local f = workspace:FindFirstChild(name, true)
-    if f then
-        table.insert(results, "")
-        table.insert(results, "--- " .. f:GetFullName() .. " ---")
-        dumpFolder(f, 1, 3)
-    end
-end
-
-local fullText = table.concat(results, "\n")
-
---// ============ GUI ============
-local screenGui = Instance.new("ScreenGui")
-screenGui.Name = "FischDiagGui"
-screenGui.ResetOnSpawn = false
-screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-screenGui.Parent = CoreGui
-
-local main = Instance.new("Frame")
-main.Size = UDim2.new(0, 620, 0, 480)
-main.Position = UDim2.new(0.5, -310, 0.5, -240)
-main.BackgroundColor3 = Color3.fromRGB(18, 18, 24)
-main.BorderSizePixel = 0
-main.Active = true
-main.Draggable = true
-main.Parent = screenGui
-
-local corner = Instance.new("UICorner")
-corner.CornerRadius = UDim.new(0, 10)
-corner.Parent = main
-
-local stroke = Instance.new("UIStroke")
-stroke.Color = Color3.fromRGB(0, 150, 255)
-stroke.Thickness = 1.5
-stroke.Parent = main
-
---// Title bar
-local titleBar = Instance.new("Frame")
-titleBar.Size = UDim2.new(1, 0, 0, 36)
-titleBar.BackgroundColor3 = Color3.fromRGB(28, 28, 36)
-titleBar.BorderSizePixel = 0
-titleBar.Parent = main
-
-local titleCorner = Instance.new("UICorner")
-titleCorner.CornerRadius = UDim.new(0, 10)
-titleCorner.Parent = titleBar
-
-local title = Instance.new("TextLabel")
-title.Size = UDim2.new(1, -120, 1, 0)
-title.Position = UDim2.new(0, 12, 0, 0)
-title.BackgroundTransparency = 1
-title.Text = "Fisch Event Diagnostic  (" .. found .. " matches)"
-title.TextColor3 = Color3.fromRGB(0, 200, 255)
-title.Font = Enum.Font.GothamBold
-title.TextSize = 14
-title.TextXAlignment = Enum.TextXAlignment.Left
-title.Parent = titleBar
-
---// Copy button
-local copyBtn = Instance.new("TextButton")
-copyBtn.Size = UDim2.new(0, 110, 0, 26)
-copyBtn.Position = UDim2.new(1, -120, 0.5, -13)
-copyBtn.BackgroundColor3 = Color3.fromRGB(0, 160, 80)
-copyBtn.Text = "COPY ALL"
-copyBtn.TextColor3 = Color3.new(1, 1, 1)
-copyBtn.Font = Enum.Font.GothamBold
-copyBtn.TextSize = 12
-copyBtn.Parent = titleBar
-
-local copyCorner = Instance.new("UICorner")
-copyCorner.CornerRadius = UDim.new(0, 6)
-copyCorner.Parent = copyBtn
-
---// Status label (shows copy feedback)
-local statusLbl = Instance.new("TextLabel")
-statusLbl.Size = UDim2.new(1, -20, 0, 20)
-statusLbl.Position = UDim2.new(0, 10, 0, 40)
-statusLbl.BackgroundTransparency = 1
-statusLbl.Text = "Click COPY ALL, then paste the results back into the chat."
-statusLbl.TextColor3 = Color3.fromRGB(180, 180, 190)
-statusLbl.Font = Enum.Font.Gotham
-statusLbl.TextSize = 11
-statusLbl.TextXAlignment = Enum.TextXAlignment.Left
-statusLbl.Parent = main
-
---// Scrollable text area with a TextBox so user can also manually select
-local scroll = Instance.new("ScrollingFrame")
-scroll.Size = UDim2.new(1, -20, 1, -100)
-scroll.Position = UDim2.new(0, 10, 0, 66)
-scroll.BackgroundColor3 = Color3.fromRGB(24, 24, 30)
-scroll.BorderSizePixel = 0
-scroll.ScrollBarThickness = 6
-scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
-scroll.Parent = main
-
-local scrollCorner = Instance.new("UICorner")
-scrollCorner.CornerRadius = UDim.new(0, 6)
-scrollCorner.Parent = scroll
-
-local textBox = Instance.new("TextBox")
-textBox.Size = UDim2.new(1, -10, 0, 0)
-textBox.Position = UDim2.new(0, 5, 0, 5)
-textBox.BackgroundTransparency = 1
-textBox.Text = fullText
-textBox.TextColor3 = Color3.fromRGB(220, 220, 220)
-textBox.Font = Enum.Font.Code
-textBox.TextSize = 12
-textBox.TextWrapped = true
-textBox.TextXAlignment = Enum.TextXAlignment.Left
-textBox.TextYAlignment = Enum.TextYAlignment.Top
-textBox.ClearTextOnFocus = false
-textBox.MultiLine = true
-textBox.TextEditable = true
-textBox.Parent = scroll
-
---// Auto-size the text box to fit content
-local function resizeTextBox()
-    local ok = pcall(function()
-        local absY = textBox.TextBounds.Y
-        textBox.Size = UDim2.new(1, -10, 0, math.max(absY + 10, 40))
-        scroll.CanvasSize = UDim2.new(0, 0, 0, textBox.Size.Y.Offset + 10)
-    end)
-    if not ok then
-        --// Fallback: estimate based on line count
-        local lines = 1
-        for _ in string.gmatch(fullText, "\n") do lines = lines + 1 end
-        textBox.Size = UDim2.new(1, -10, 0, lines * 16 + 20)
-        scroll.CanvasSize = UDim2.new(0, 0, 0, lines * 16 + 30)
-    end
-end
-resizeTextBox()
-task.defer(resizeTextBox)
-
---// Footer with instructions
-local footer = Instance.new("TextLabel")
-footer.Size = UDim2.new(1, -20, 0, 24)
-footer.Position = UDim2.new(0, 10, 1, -28)
-footer.BackgroundTransparency = 1
-footer.Text = "Tip: if COPY ALL does nothing, click inside the text box, press Ctrl+A then Ctrl+C."
-footer.TextColor3 = Color3.fromRGB(140, 140, 150)
-footer.Font = Enum.Font.Gotham
-footer.TextSize = 10
-footer.TextXAlignment = Enum.TextXAlignment.Left
-footer.Parent = main
-
---// Copy logic: try multiple clipboard methods
-copyBtn.MouseButton1Click:Connect(function()
-    local copied = false
-    local methods = {
-        function() if setclipboard then setclipboard(fullText) return true end end,
-        function() if toclipboard then toclipboard(fullText) return true end end,
-        function() if writeclipboard then writeclipboard(fullText) return true end end,
-    }
-    for _, fn in ipairs(methods) do
-        local ok, res = pcall(fn)
-        if ok and res then copied = true break end
-    end
-
-    if copied then
-        statusLbl.Text = "✓ Copied to clipboard! Paste it back into the chat."
-        statusLbl.TextColor3 = Color3.fromRGB(0, 220, 100)
-        copyBtn.Text = "COPIED!"
-        task.delay(2, function()
-            copyBtn.Text = "COPY ALL"
-            statusLbl.Text = "Click COPY ALL, then paste the results back into the chat."
-            statusLbl.TextColor3 = Color3.fromRGB(180, 180, 190)
-        end)
-    else
-        statusLbl.Text = "⚠ Auto-copy failed. Select the text below (Ctrl+A, Ctrl+C) and paste it."
-        statusLbl.TextColor3 = Color3.fromRGB(255, 160, 60)
-    end
-end)
-
---// Also a small notification so the user knows the script ran
-pcall(function()
-    StarterGui:SetCore("SendNotification", {
-        Title = "Fisch Diagnostic",
-        Text = "Found " .. found .. " matches. Check the popup window.",
-        Duration = 5
-    })
-end)
-
-warn("[Fisch Diag] Found " .. found .. " matches. Full text length: " .. #fullText)
+print("===== DONE: " .. count .. " found =====")
