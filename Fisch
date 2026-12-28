@@ -1,5 +1,5 @@
 --// Fisch - Apollo's Song of Light Auto-Fisher + Walk Follow Beam
---// v1.9.0 - v1.8.0 base + height control arrow buttons
+--// v1.9.2 - v1.9.0 with unlimited height range
 if not game:IsLoaded() then game.Loaded:Wait() end
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
@@ -24,8 +24,8 @@ local CONFIG = {
     BEAM_GAP = 3,
     BEAM_HEIGHT_OFFSET = 0,
     GAP_STEP = 0.5,
-    GAP_MIN = -100,
-    GAP_MAX = 60,
+    GAP_MIN = -10000,
+    GAP_MAX = 10000,
     MOVE_THRESHOLD = 2,
     MOVE_UPDATE_INTERVAL = 0.3,
     WALK_SPEED = 16,
@@ -289,9 +289,8 @@ local function stopBeamFollowing()
     targetPosition = nil
 end
 --// ================= HEIGHT CONTROL (arrow buttons) =================
-local heightLabel = nil -- assigned in GUI section below
+local heightLabel = nil
 local function applyGapNow()
-    -- Recompute lockedY from the current beam and teleport to the new height
     if not isFollowingBeam then return end
     local _, hrp, hum = getCharacter()
     if not hrp or not hum then return end
@@ -505,7 +504,6 @@ diagBtn.Font = Enum.Font.GothamBold
 diagBtn.TextSize = 11
 diagBtn.Parent = main
 Instance.new("UICorner", diagBtn).CornerRadius = UDim.new(0, 6)
---// Height control row (▼ | gap display | ▲)
 local downBtn = Instance.new("TextButton")
 downBtn.Size = UDim2.new(0, 40, 0, 30)
 downBtn.Position = UDim2.new(0, 6, 0, 169)
@@ -558,7 +556,7 @@ standBtn.Font = Enum.Font.GothamBold
 standBtn.TextSize = 11
 standBtn.Parent = main
 Instance.new("UICorner", standBtn).CornerRadius = UDim.new(0, 6)
---// ================= STATUS DISPLAY (v1.6.0 style loop) =================
+--// ================= STATUS DISPLAY =================
 task.spawn(function()
     while true do
         task.wait(0.4)
@@ -617,7 +615,6 @@ standBtn.MouseButton1Click:Connect(function()
     standBtn.BackgroundColor3 = CONFIG.BEAM_PLATFORM_STAND
         and Color3.fromRGB(30, 100, 60) or Color3.fromRGB(60, 60, 70)
 end)
---// Height arrow buttons
 bindHeightButton(upBtn, CONFIG.GAP_STEP)
 bindHeightButton(downBtn, -CONFIG.GAP_STEP)
-notify("Apollo Auto-Fisher", "Loaded (v1.9.0). Use ▲/▼ to adjust height above beams.", 6)
+notify("Apollo Auto-Fisher", "Loaded (v1.9.2). Unlimited height range.", 6)
