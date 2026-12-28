@@ -1,112 +1,623 @@
---// Ethereal Abyss Left Room - Teleport-and-Hold Solver
+--// Fisch - Apollo's Song of Light Auto-Fisher + Walk Follow Beam
+--// v1.9.0 - v1.8.0 base + height control arrow buttons
 if not game:IsLoaded() then game.Loaded:Wait() end
-
-local Workspace = game:GetService("Workspace")
 local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local VirtualInputManager = game:GetService("VirtualInputManager")
+local CoreGui = game:GetService("CoreGui")
 local LocalPlayer = Players.LocalPlayer
-
-local PUZZLE = Workspace.world.map.Atlantis.Puzzles.EtherealPuzzle
-local LEFT_ROOM = PUZZLE:FindFirstChild("LeftRoom") or PUZZLE
-
---// Find every interactable button in the left room
-local function findButtons()
-    local buttons = {}
-    for _, obj in ipairs(LEFT_ROOM:GetDescendants()) do
-        if obj:IsA("BasePart") then
-            local cd = obj:FindFirstChildOfClass("ClickDetector")
-            local pp = obj:FindFirstChildOfClass("ProximityPrompt")
-            if cd or pp then
-                table.insert(buttons, obj)
+--// ================= CONFIGURATION =================
+local CONFIG = {
+    CAST_HOLD_TIME = 0.5,
+    BITE_WAIT_TIME = 25,
+    MINIGAME_TIMEOUT = 45,
+    USE_VIRTUAL_INPUT = true,
+    SIMULATE_MOUSE_MOVES = true,
+    BEAM_FOLLOW_INTERVAL = 0.15,
+    BEAM_MODEL_NAME = "LightBeam",
+    BEAM_AREA_NAME = "Area",
+    BEAM_PART_NAME = "Beam",
+    BEAM_SEARCH_RADIUS = 500,
+    BEAM_PLATFORM_SIZE = Vector3.new(14, 1, 14),
+    BEAM_PLATFORM_HEIGHT = 1,
+    BEAM_GAP = 3,
+    BEAM_HEIGHT_OFFSET = 0,
+    GAP_STEP = 0.5,
+    GAP_MIN = -10,
+    GAP_MAX = 60,
+    MOVE_THRESHOLD = 2,
+    MOVE_UPDATE_INTERVAL = 0.3,
+    WALK_SPEED = 16,
+    PLATFORM_FOLLOW_INTERVAL = 0.05,
+    BEAM_PLATFORM_STAND = false,
+    GUI_POSITION = UDim2.new(0.5, -100, 0.2, 0),
+}
+--// ================= STATE =================
+local isAutoFishing = false
+local isFollowingBeam = false
+local fishingThread = nil
+local beamThread = nil
+local currentState = "IDLE"
+local currentArea = nil
+local currentBeam = nil
+local beamPlatform = nil
+local lockedY = nil
+local targetPosition = nil
+local lastMoveTime = 0
+--// ================= UTILITIES =================
+local function notify(title, text, duration)
+    duration = duration or 3
+    pcall(function()
+        game:GetService("StarterGui"):SetCore("SendNotification", {
+            Title = title, Text = text, Duration = duration
+        })
+    end)
+    warn(("[AutoFisher] %s: %s"):format(title, text))
+end
+local function getCharacter()
+    local char = LocalPlayer.Character
+    if not char then return nil end
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not hrp or not hum then return nil end
+    return char, hrp, hum
+end
+local function getMyPos()
+    local _, hrp = getCharacter()
+    return hrp and hrp.Position or Vector3.zero
+end
+local function simulateClick(duration)
+    duration = duration or 0.1
+    if CONFIG.SIMULATE_MOUSE_MOVES and VirtualInputManager then
+        pcall(function()
+            VirtualInputManager:SendMouseMoveEvent(
+                workspace.CurrentCamera.ViewportSize.X / 2,
+                workspace.CurrentCamera.ViewportSize.Y / 2)
+        end)
+    end
+    if CONFIG.USE_VIRTUAL_INPUT and VirtualInputManager then
+        pcall(function()
+            VirtualInputManager:SendMouseButtonEvent(0, 0, 0, true, game, 0)
+            task.wait(duration)
+            VirtualInputManager:SendMouseButtonEvent(0, 0, 0, false, game, 0)
+        end)
+    else
+        pcall(function()
+            mouse1down(); task.wait(duration); mouse1up()
+        end)
+    end
+end
+local function holdMouse(duration)
+    if CONFIG.USE_VIRTUAL_INPUT and VirtualInputManager then
+        pcall(function()
+            VirtualInputManager:SendMouseButtonEvent(0, 0, 0, true, game, 0)
+            task.wait(duration)
+            VirtualInputManager:SendMouseButtonEvent(0, 0, 0, false, game, 0)
+        end)
+    else
+        pcall(function()
+            mouse1down(); task.wait(duration); mouse1up()
+        end)
+    end
+end
+--// ================= BEAM DETECTION =================
+local function findNearestBeam()
+    local myPos = getMyPos()
+    local bestArea, bestBeam = nil, nil
+    local bestDist = math.huge
+    local active = workspace:FindFirstChild("active")
+    local searchRoot = active or workspace
+    for _, obj in ipairs(searchRoot:GetDescendants()) do
+        if obj:IsA("Model") and obj.Name == CONFIG.BEAM_MODEL_NAME then
+            local area = obj:FindFirstChild(CONFIG.BEAM_AREA_NAME)
+            local beam = obj:FindFirstChild(CONFIG.BEAM_PART_NAME, true)
+            if area and area:IsA("BasePart") and beam and beam:IsA("BasePart") then
+                local dist = (area.Position - myPos).Magnitude
+                if dist < CONFIG.BEAM_SEARCH_RADIUS and dist < bestDist then
+                    bestDist = dist
+                    bestArea = area
+                    bestBeam = beam
+                end
             end
         end
     end
-    return buttons
+    return bestArea, bestBeam, bestDist
 end
-
---// Teleport the player directly to a part
-local function teleportTo(part)
-    local char = LocalPlayer.Character
-    if not char then return false end
-    local hrp = char:FindFirstChild("HumanoidRootPart")
+--// ================= HEIGHT HELPERS =================
+local function getStandingOffset(hrp, hum)
+    return hum.HipHeight + (hrp.Size.Y / 2)
+end
+local function getBeamPlatformHeight(beam)
+    if not beam then return nil end
+    local beamTop = beam.Position.Y + (beam.Size.Y / 2)
+    return beamTop + CONFIG.BEAM_GAP + CONFIG.BEAM_HEIGHT_OFFSET
+end
+--// ================= PLATFORM =================
+local function ensurePlatform()
+    if beamPlatform and beamPlatform.Parent then return beamPlatform end
+    local p = Instance.new("Part")
+    p.Name = "ApolloInvisibleGround"
+    p:SetAttribute("ApolloPlatform", true)
+    p.Size = CONFIG.BEAM_PLATFORM_SIZE
+    p.Anchored = true
+    p.CanCollide = true
+    p.CanTouch = false
+    p.CanQuery = false
+    p.Transparency = 1
+    p.Massless = true
+    p.CastShadow = false
+    p.TopSurface = Enum.SurfaceType.Smooth
+    p.BottomSurface = Enum.SurfaceType.Smooth
+    p.Material = Enum.Material.SmoothPlastic
+    p.Parent = workspace
+    beamPlatform = p
+    return p
+end
+local function destroyPlatform()
+    if beamPlatform then
+        pcall(function() beamPlatform:Destroy() end)
+        beamPlatform = nil
+    end
+end
+local function updatePlatformPosition()
+    local _, hrp = getCharacter()
+    if not hrp or not beamPlatform then return end
+    if not lockedY then return end
+    local pos = hrp.Position
+    beamPlatform.CFrame = CFrame.new(
+        pos.X,
+        lockedY - (CONFIG.BEAM_PLATFORM_HEIGHT / 2),
+        pos.Z)
+end
+local function positionAboveBeam(area, beam)
+    if not area or not beam then return false end
+    local _, hrp, hum = getCharacter()
     if not hrp then return false end
-    --// Put the player slightly above the button so they don't clip into it
-    hrp.CFrame = part.CFrame + Vector3.new(0, 2, 0)
+    local platformTop = getBeamPlatformHeight(beam)
+    if not platformTop then return false end
+    local standingOffset = getStandingOffset(hrp, hum)
+    lockedY = platformTop
+    local characterY = platformTop + standingOffset
+    local platform = ensurePlatform()
+    platform.CFrame = CFrame.new(
+        hrp.Position.X,
+        platformTop - (CONFIG.BEAM_PLATFORM_HEIGHT / 2),
+        hrp.Position.Z)
+    hrp.CFrame = CFrame.new(hrp.Position.X, characterY, hrp.Position.Z)
+    hrp.AssemblyLinearVelocity = Vector3.zero
+    hrp.AssemblyAngularVelocity = Vector3.zero
+    hum.PlatformStand = false
+    hum.Sit = false
+    hum.AutoRotate = true
+    hum:ChangeState(Enum.HumanoidStateType.Running)
+    currentArea = area
+    currentBeam = beam
     return true
 end
-
---// Fire a ProximityPrompt (ignores HoldDuration)
-local function firePrompt(part)
-    local pp = part:FindFirstChildOfClass("ProximityPrompt")
-    if pp and fireproximityprompt then
-        fireproximityprompt(pp)
-        return true
+--// ================= WALK FOLLOW =================
+local function walkTowardsBeam(area)
+    if not area then return end
+    local _, hrp, hum = getCharacter()
+    if not hrp or hum.Health <= 0 then return end
+    local target = Vector3.new(area.Position.X, hrp.Position.Y, area.Position.Z)
+    targetPosition = target
+    local horizontalDistance = Vector3.new(
+        target.X - hrp.Position.X, 0, target.Z - hrp.Position.Z).Magnitude
+    if horizontalDistance > CONFIG.MOVE_THRESHOLD then
+        local now = tick()
+        if now - lastMoveTime >= CONFIG.MOVE_UPDATE_INTERVAL then
+            lastMoveTime = now
+            hum.PlatformStand = false
+            hum:MoveTo(target)
+        end
+    else
+        hum:MoveTo(hrp.Position)
     end
-    return false
 end
-
---// Simulate holding a ClickDetector after teleporting next to it
-local function holdClickDetector(part, duration)
-    duration = duration or 1.5
-    local cd = part:FindFirstChildOfClass("ClickDetector")
-    if not cd then return false end
-
-    if mouse1down and mouse1up then
-        pcall(function()
-            cd.MaxActivationDistance = math.huge
-            mouse1down()
-            task.wait(duration)
-            mouse1up()
-        end)
-        return true
+--// ================= BEAM FOLLOW LOOP =================
+local function beamFollowLoop()
+    local _, hrp, hum = getCharacter()
+    if not hrp then
+        notify("AutoFisher", "Character not found.", 3)
+        isFollowingBeam = false
+        return
     end
-
-    --// Fallback: single fire (only works if hold isn't enforced)
-    if fireclickdetector then
-        fireclickdetector(cd, 100)
-        return true
+    local area, beam = findNearestBeam()
+    if not area or not beam then
+        notify("AutoFisher", "No nearby LightBeam with Beam part found.", 4)
+        isFollowingBeam = false
+        return
     end
-    return false
+    if not positionAboveBeam(area, beam) then
+        isFollowingBeam = false
+        return
+    end
+    lastMoveTime = 0
+    notify("AutoFisher", string.format("Walking follow enabled. Platform Y: %.1f", lockedY), 4)
+    local lastPlatformUpdate = 0
+    while isFollowingBeam do
+        local char, root, humanoid = getCharacter()
+        if not char or not root or not humanoid then
+            task.wait(0.5)
+            continue
+        end
+        if humanoid.Health <= 0 then
+            task.wait(0.5)
+            continue
+        end
+        humanoid.PlatformStand = false
+        local nearestArea, nearestBeam = findNearestBeam()
+        if nearestArea and nearestBeam then
+            currentArea = nearestArea
+            currentBeam = nearestBeam
+            walkTowardsBeam(nearestArea)
+        end
+        local now = tick()
+        if now - lastPlatformUpdate >= CONFIG.PLATFORM_FOLLOW_INTERVAL then
+            lastPlatformUpdate = now
+            updatePlatformPosition()
+        end
+        task.wait(CONFIG.BEAM_FOLLOW_INTERVAL)
+    end
+    local _, _, finalHum = getCharacter()
+    if finalHum then
+        finalHum.PlatformStand = false
+        finalHum:Move(Vector3.zero, false)
+    end
+    destroyPlatform()
+    currentArea = nil
+    currentBeam = nil
+    lockedY = nil
+    targetPosition = nil
 end
-
-local ROUNDS = 3
-local BUTTONS_PER_ROUND = 3
-local HOLD_TIME = 1.5
-
-for round = 1, ROUNDS do
-    print(("[Ethereal] Round %d/%d - scanning for buttons..."):format(round, ROUNDS))
-    local buttons = findButtons()
-    if #buttons == 0 then
-        warn("[Ethereal] No buttons found in LeftRoom. Are you inside the left room?")
-        break
+local function stopBeamFollowing()
+    isFollowingBeam = false
+    if beamThread then
+        task.cancel(beamThread)
+        beamThread = nil
     end
-
-    local pressed = 0
-    for _, part in ipairs(buttons) do
-        if pressed >= BUTTONS_PER_ROUND then break end
-
-        --// 1. Teleport to the button
-        if not teleportTo(part) then
-            warn("[Ethereal] Teleport failed - character not ready.")
-            break
+    destroyPlatform()
+    local _, _, hum = getCharacter()
+    if hum then
+        hum.PlatformStand = false
+        hum:Move(Vector3.zero, false)
+    end
+    currentArea = nil
+    currentBeam = nil
+    lockedY = nil
+    targetPosition = nil
+end
+--// ================= HEIGHT CONTROL (arrow buttons) =================
+local heightLabel = nil -- assigned in GUI section below
+local function applyGapNow()
+    -- Recompute lockedY from the current beam and teleport to the new height
+    if not isFollowingBeam then return end
+    local _, hrp, hum = getCharacter()
+    if not hrp or not hum then return end
+    if not currentBeam or not currentBeam.Parent then return end
+    local platformTop = getBeamPlatformHeight(currentBeam)
+    if not platformTop then return end
+    lockedY = platformTop
+    local standingOffset = getStandingOffset(hrp, hum)
+    hrp.CFrame = CFrame.new(hrp.Position.X, platformTop + standingOffset, hrp.Position.Z)
+    hrp.AssemblyLinearVelocity = Vector3.zero
+    hrp.AssemblyAngularVelocity = Vector3.zero
+    if beamPlatform and beamPlatform.Parent then
+        beamPlatform.CFrame = CFrame.new(
+            hrp.Position.X,
+            lockedY - (CONFIG.BEAM_PLATFORM_HEIGHT / 2),
+            hrp.Position.Z)
+    end
+end
+local function adjustGap(delta)
+    CONFIG.BEAM_GAP = math.clamp(CONFIG.BEAM_GAP + delta, CONFIG.GAP_MIN, CONFIG.GAP_MAX)
+    if heightLabel then
+        heightLabel.Text = string.format("Gap: %.1f", CONFIG.BEAM_GAP)
+    end
+    applyGapNow()
+end
+local function bindHeightButton(btn, delta)
+    btn.MouseButton1Click:Connect(function()
+        adjustGap(delta)
+    end)
+end
+--// ================= FISHING LOGIC =================
+local function attemptCast()
+    currentState = "CASTING"
+    simulateClick(CONFIG.CAST_HOLD_TIME)
+    task.wait(0.5)
+    return true
+end
+local function waitForBite()
+    currentState = "WAITING"
+    local startTime = tick()
+    while tick() - startTime < CONFIG.BITE_WAIT_TIME do
+        local playerGui = LocalPlayer:FindFirstChild("PlayerGui")
+        if playerGui then
+            for _, gui in ipairs(playerGui:GetChildren()) do
+                local name = gui.Name:lower()
+                if name:find("minigame") or name:find("reel") then
+                    return true
+                end
+            end
         end
         task.wait(0.2)
-
-        --// 2. Trigger it from close range
-        if firePrompt(part) then
-            pressed = pressed + 1
-            print("  Prompt fired at:", part:GetFullName())
-        elseif holdClickDetector(part, HOLD_TIME) then
-            pressed = pressed + 1
-            print("  ClickDetector held at:", part:GetFullName())
-        else
-            warn("  Could not trigger:", part:GetFullName())
-        end
-
-        task.wait(0.4)
     end
-
-    print(("[Ethereal] Round %d: pressed %d/%d"):format(round, pressed, BUTTONS_PER_ROUND))
-    task.wait(2.0)
+    return false
 end
-
-print("[Ethereal] Done.")
+local function playMinigame()
+    currentState = "MINIGAME"
+    local startTime = tick()
+    local holdPattern = {0.3, 0.1, 0.4, 0.05, 0.25, 0.15}
+    local idx = 1
+    while tick() - startTime < CONFIG.MINIGAME_TIMEOUT do
+        holdMouse(holdPattern[idx])
+        task.wait(0.05)
+        idx = idx + 1
+        if idx > #holdPattern then idx = 1 end
+        local playerGui = LocalPlayer:FindFirstChild("PlayerGui")
+        local stillIn = false
+        if playerGui then
+            for _, gui in ipairs(playerGui:GetChildren()) do
+                local name = gui.Name:lower()
+                if name:find("minigame") or name:find("reel") then
+                    stillIn = true
+                    break
+                end
+            end
+        end
+        if not stillIn then return true end
+    end
+    return false
+end
+local function fishingLoop()
+    while isAutoFishing do
+        currentState = "IDLE"
+        task.wait(0.5)
+        if not attemptCast() then
+            notify("AutoFisher", "Cast failed", 2)
+            task.wait(1)
+            continue
+        end
+        if not waitForBite() then
+            notify("AutoFisher", "No bite, recasting", 2)
+            simulateClick(0.1)
+            task.wait(1)
+            continue
+        end
+        currentState = "REELING"
+        simulateClick(0.2)
+        task.wait(0.5)
+        if not playMinigame() then
+            notify("AutoFisher", "Minigame timeout", 2)
+        end
+        task.wait(1)
+    end
+    currentState = "IDLE"
+end
+--// ================= DIAGNOSTIC =================
+local function runAreaDiagnostic()
+    local myPos = getMyPos()
+    local lines = {
+        "=== BEAM AREA DIAGNOSTIC ===",
+        string.format("Player: %.1f, %.1f, %.1f", myPos.X, myPos.Y, myPos.Z)
+    }
+    local count = 0
+    local active = workspace:FindFirstChild("active")
+    local searchRoot = active or workspace
+    for _, obj in ipairs(searchRoot:GetDescendants()) do
+        if obj:IsA("Model") and obj.Name == CONFIG.BEAM_MODEL_NAME then
+            count = count + 1
+            local area = obj:FindFirstChild(CONFIG.BEAM_AREA_NAME)
+            local beam = obj:FindFirstChild(CONFIG.BEAM_PART_NAME, true)
+            table.insert(lines, string.format("[%d] %s", count, obj:GetFullName()))
+            if area and area:IsA("BasePart") then
+                table.insert(lines, string.format("  Area Y: %.2f", area.Position.Y))
+            end
+            if beam and beam:IsA("BasePart") then
+                table.insert(lines, string.format("  Beam Y: %.2f", beam.Position.Y))
+                table.insert(lines, string.format("  Beam top: %.2f", beam.Position.Y + beam.Size.Y / 2))
+            end
+        end
+    end
+    if count == 0 then
+        table.insert(lines, "No LightBeam models found.")
+    end
+    local full = table.concat(lines, "\n")
+    print(full)
+    local copied = false
+    for _, fn in ipairs({
+        function() if setclipboard then setclipboard(full) return true end end,
+        function() if toclipboard then toclipboard(full) return true end end,
+        function() if writeclipboard then writeclipboard(full) return true end end,
+    }) do
+        local ok, res = pcall(fn)
+        if ok and res then copied = true break end
+    end
+    notify("Beam Diag", (copied and "Copied (" or "Printed (") .. count .. " beams)", 4)
+end
+--// ================= GUI (v1.6.0 creation order) =================
+local gui = Instance.new("ScreenGui")
+gui.Name = "ApolloAutoFisher"
+gui.ResetOnSpawn = false
+gui.Parent = CoreGui
+local main = Instance.new("Frame")
+main.Size = UDim2.new(0, 250, 0, 340)
+main.Position = CONFIG.GUI_POSITION
+main.BackgroundColor3 = Color3.fromRGB(18, 18, 24)
+main.BorderSizePixel = 0
+main.Active = true
+main.Draggable = true
+main.Parent = gui
+Instance.new("UICorner", main).CornerRadius = UDim.new(0, 10)
+local stroke = Instance.new("UIStroke")
+stroke.Color = Color3.fromRGB(255, 215, 0)
+stroke.Thickness = 1.5
+stroke.Parent = main
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, -12, 0, 30)
+title.Position = UDim2.new(0, 6, 0, 0)
+title.BackgroundTransparency = 1
+title.Text = "Apollo Auto-Fisher"
+title.TextColor3 = Color3.fromRGB(255, 215, 0)
+title.Font = Enum.Font.GothamBold
+title.TextSize = 14
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Parent = main
+local statusLabel = Instance.new("TextLabel")
+statusLabel.Size = UDim2.new(1, -12, 0, 20)
+statusLabel.Position = UDim2.new(0, 6, 0, 30)
+statusLabel.BackgroundTransparency = 1
+statusLabel.Text = "Status: " .. currentState
+statusLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
+statusLabel.Font = Enum.Font.Gotham
+statusLabel.TextSize = 12
+statusLabel.TextXAlignment = Enum.TextXAlignment.Left
+statusLabel.Parent = main
+local toggleBtn = Instance.new("TextButton")
+toggleBtn.Size = UDim2.new(1, -12, 0, 34)
+toggleBtn.Position = UDim2.new(0, 6, 0, 55)
+toggleBtn.BackgroundColor3 = Color3.fromRGB(0, 160, 80)
+toggleBtn.Text = "START AUTO-FISH"
+toggleBtn.TextColor3 = Color3.new(1, 1, 1)
+toggleBtn.Font = Enum.Font.GothamBold
+toggleBtn.TextSize = 13
+toggleBtn.Parent = main
+Instance.new("UICorner", toggleBtn).CornerRadius = UDim.new(0, 6)
+local beamBtn = Instance.new("TextButton")
+beamBtn.Size = UDim2.new(1, -12, 0, 34)
+beamBtn.Position = UDim2.new(0, 6, 0, 95)
+beamBtn.BackgroundColor3 = Color3.fromRGB(0, 120, 200)
+beamBtn.Text = "FOLLOW BEAM: OFF"
+beamBtn.TextColor3 = Color3.new(1, 1, 1)
+beamBtn.Font = Enum.Font.GothamBold
+beamBtn.TextSize = 12
+beamBtn.Parent = main
+Instance.new("UICorner", beamBtn).CornerRadius = UDim.new(0, 6)
+local diagBtn = Instance.new("TextButton")
+diagBtn.Size = UDim2.new(1, -12, 0, 30)
+diagBtn.Position = UDim2.new(0, 6, 0, 135)
+diagBtn.BackgroundColor3 = Color3.fromRGB(100, 100, 40)
+diagBtn.Text = "Check Beam Areas"
+diagBtn.TextColor3 = Color3.new(1, 1, 1)
+diagBtn.Font = Enum.Font.GothamBold
+diagBtn.TextSize = 11
+diagBtn.Parent = main
+Instance.new("UICorner", diagBtn).CornerRadius = UDim.new(0, 6)
+--// Height control row (▼ | gap display | ▲)
+local downBtn = Instance.new("TextButton")
+downBtn.Size = UDim2.new(0, 40, 0, 30)
+downBtn.Position = UDim2.new(0, 6, 0, 169)
+downBtn.BackgroundColor3 = Color3.fromRGB(40, 40, 50)
+downBtn.Text = "▼"
+downBtn.TextColor3 = Color3.fromRGB(255, 215, 0)
+downBtn.Font = Enum.Font.GothamBold
+downBtn.TextSize = 16
+downBtn.Parent = main
+Instance.new("UICorner", downBtn).CornerRadius = UDim.new(0, 6)
+heightLabel = Instance.new("TextLabel")
+heightLabel.Size = UDim2.new(0, 144, 0, 30)
+heightLabel.Position = UDim2.new(0, 50, 0, 169)
+heightLabel.BackgroundColor3 = Color3.fromRGB(28, 28, 36)
+heightLabel.BorderSizePixel = 0
+heightLabel.Text = string.format("Gap: %.1f", CONFIG.BEAM_GAP)
+heightLabel.TextColor3 = Color3.fromRGB(255, 215, 0)
+heightLabel.Font = Enum.Font.GothamBold
+heightLabel.TextSize = 12
+heightLabel.Parent = main
+Instance.new("UICorner", heightLabel).CornerRadius = UDim.new(0, 6)
+local upBtn = Instance.new("TextButton")
+upBtn.Size = UDim2.new(0, 40, 0, 30)
+upBtn.Position = UDim2.new(0, 196, 0, 169)
+upBtn.BackgroundColor3 = Color3.fromRGB(40, 40, 50)
+upBtn.Text = "▲"
+upBtn.TextColor3 = Color3.fromRGB(255, 215, 0)
+upBtn.Font = Enum.Font.GothamBold
+upBtn.TextSize = 16
+upBtn.Parent = main
+Instance.new("UICorner", upBtn).CornerRadius = UDim.new(0, 6)
+local beamLabel = Instance.new("TextLabel")
+beamLabel.Size = UDim2.new(1, -12, 0, 96)
+beamLabel.Position = UDim2.new(0, 6, 0, 205)
+beamLabel.BackgroundTransparency = 1
+beamLabel.Text = "Locked Y: none\nPlayer Y: -\nBeam Y: -\nGap: -"
+beamLabel.TextColor3 = Color3.fromRGB(180, 180, 180)
+beamLabel.Font = Enum.Font.Gotham
+beamLabel.TextSize = 11
+beamLabel.TextXAlignment = Enum.TextXAlignment.Left
+beamLabel.TextYAlignment = Enum.TextYAlignment.Top
+beamLabel.Parent = main
+local standBtn = Instance.new("TextButton")
+standBtn.Size = UDim2.new(1, -12, 0, 28)
+standBtn.Position = UDim2.new(0, 6, 0, 305)
+standBtn.BackgroundColor3 = Color3.fromRGB(60, 60, 70)
+standBtn.Text = "ANTI-FALL: OFF"
+standBtn.TextColor3 = Color3.new(1, 1, 1)
+standBtn.Font = Enum.Font.GothamBold
+standBtn.TextSize = 11
+standBtn.Parent = main
+Instance.new("UICorner", standBtn).CornerRadius = UDim.new(0, 6)
+--// ================= STATUS DISPLAY (v1.6.0 style loop) =================
+task.spawn(function()
+    while true do
+        task.wait(0.4)
+        statusLabel.Text = "Status: " .. currentState
+        local lockedStr = lockedY and string.format("%.1f", lockedY) or "none"
+        local playerY = getMyPos().Y
+        local beamY = "-"
+        local gap = "-"
+        if currentBeam and currentBeam.Parent then
+            beamY = string.format("%.1f", currentBeam.Position.Y)
+            if lockedY then
+                local beamTop = currentBeam.Position.Y + currentBeam.Size.Y / 2
+                gap = string.format("%.1f", lockedY - beamTop)
+            end
+        end
+        beamLabel.Text = string.format(
+            "Platform Y: %s\nPlayer Y: %.1f\nBeam Y: %s\nGap: %s",
+            lockedStr, playerY, beamY, gap)
+    end
+end)
+--// ================= BUTTON HANDLERS =================
+toggleBtn.MouseButton1Click:Connect(function()
+    isAutoFishing = not isAutoFishing
+    if isAutoFishing then
+        toggleBtn.Text = "STOP AUTO-FISH"
+        toggleBtn.BackgroundColor3 = Color3.fromRGB(160, 40, 40)
+        fishingThread = task.spawn(fishingLoop)
+        notify("AutoFisher", "Started. Make sure you are in Apollo's Song of Light!", 5)
+    else
+        toggleBtn.Text = "START AUTO-FISH"
+        toggleBtn.BackgroundColor3 = Color3.fromRGB(0, 160, 80)
+        if fishingThread then task.cancel(fishingThread); fishingThread = nil end
+        currentState = "IDLE"
+        notify("AutoFisher", "Stopped", 2)
+    end
+end)
+beamBtn.MouseButton1Click:Connect(function()
+    if isFollowingBeam then
+        stopBeamFollowing()
+        beamBtn.Text = "FOLLOW BEAM: OFF"
+        beamBtn.BackgroundColor3 = Color3.fromRGB(0, 120, 200)
+        notify("AutoFisher", "Stopped following beam.", 2)
+    else
+        isFollowingBeam = true
+        beamBtn.Text = "FOLLOW BEAM: ON"
+        beamBtn.BackgroundColor3 = Color3.fromRGB(180, 120, 0)
+        beamThread = task.spawn(beamFollowLoop)
+    end
+end)
+diagBtn.MouseButton1Click:Connect(function()
+    task.spawn(runAreaDiagnostic)
+end)
+standBtn.MouseButton1Click:Connect(function()
+    CONFIG.BEAM_PLATFORM_STAND = not CONFIG.BEAM_PLATFORM_STAND
+    standBtn.Text = "ANTI-FALL: " .. (CONFIG.BEAM_PLATFORM_STAND and "ON" or "OFF")
+    standBtn.BackgroundColor3 = CONFIG.BEAM_PLATFORM_STAND
+        and Color3.fromRGB(30, 100, 60) or Color3.fromRGB(60, 60, 70)
+end)
+--// Height arrow buttons
+bindHeightButton(upBtn, CONFIG.GAP_STEP)
+bindHeightButton(downBtn, -CONFIG.GAP_STEP)
+notify("Apollo Auto-Fisher", "Loaded (v1.9.0). Use ▲/▼ to adjust height above beams.", 6)
